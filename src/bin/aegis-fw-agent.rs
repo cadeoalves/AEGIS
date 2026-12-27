@@ -1099,6 +1099,243 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
                 }
                 }
             }
+            "network_iface_apply" => {
+                let cfg_val = req.get("config").unwrap_or(&req);
+                match aegis::network::InterfaceConfig::from_json(cfg_val) {
+                    Err(e) => make_err(e),
+                    Ok(cfg) if cfg.name == "lo" => make_err("loopback interface cannot be modified"),
+                    Ok(cfg) => {
+                        if let Err(e) = cfg.validate(&[]) {
+                            make_err(e)
+                        } else {
+                            let mut routes = Vec::new();
+                            if let Some(arr) = req.get("routes").and_then(|v| v.as_array()) {
+                                for rv in arr {
+                                    if let Ok(r) = aegis::network::StaticRoute::from_json(rv) {
+                                        routes.push(r);
+                                    }
+                                }
+                            }
+                            match aegis::network::render_ifupdown_iface(&cfg, &routes) {
+                                Err(e) => make_err(e),
+                                Ok(rendered) => {
+                                    let rb_dir = std::path::Path::new("/var/lib/aegis/network_rollback");
+                                    let _ = std::fs::create_dir_all(rb_dir);
+                                    let ifd_dir = std::path::Path::new("/etc/network/interfaces.d");
+                                    let _ = std::fs::create_dir_all(ifd_dir);
+                                    let cfg_path = ifd_dir.join(format!("aegis-{}.cfg", cfg.name));
+                                    let bak_path = rb_dir.join(format!("aegis-{}.cfg.bak", cfg.name));
+                                    let prev_exists = cfg_path.exists();
+                                    if prev_exists {
+                                        let _ = std::fs::copy(&cfg_path, &bak_path);
+                                    } else {
+                                        let _ = std::fs::remove_file(&bak_path);
+                                    }
+                                    let meta = obj(vec![
+                                        ("interface", Value::String(cfg.name.clone())),
+                                        ("prev_exists", Value::Bool(prev_exists)),
+                                        ("timestamp", Value::Number(aegis::auth::now_epoch() as f64)),
+                                    ]);
+                                    let _ = aegis::store::atomic_write_file(&rb_dir.join("last.json"), meta.to_json_string().as_bytes(), Some(0o600));
+                                    if let Ok(cur) = std::fs::read_to_string("/etc/network/interfaces") {
+                                        if !cur.contains("interfaces.d") {
+                                            let updated = format!("{cur}\nsource /etc/network/interfaces.d/*\n");
+                                            let _ = aegis::store::atomic_write_file(std::path::Path::new("/etc/network/interfaces"), updated.as_bytes(), Some(0o644));
+                                        }
+                                    }
+                                    if let Err(e) = aegis::store::atomic_write_file(&cfg_path, rendered.as_bytes(), Some(0o644)) {
+                                        make_err(format!("failed to write {}: {e}", cfg_path.display()))
+                                    } else {
+                                        let apply_res: Result<(), String> = (|| {
+                                            if !cfg.enabled {
+                                                let o = std::process::Command::new("/usr/sbin/ip").args(["link", "set", "dev", &cfg.name, "down"]).output().map_err(|e| format!("{e}"))?;
+                                                if !o.status.success() {
+                                                    return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
+                                                }
+                                                return Ok(());
+                                            }
+                                            let o = std::process::Command::new("/usr/sbin/ip").args(["link", "set", "dev", &cfg.name, "mtu", &cfg.mtu.to_string(), "up"]).output().map_err(|e| format!("{e}"))?;
+                                            if !o.status.success() {
+                                                return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
+                                            }
+                                            match cfg.ipv4_mode.as_str() {
+                                                "static" => {
+                                                    let _ = std::process::Command::new("/usr/sbin/ip").args(["-4", "addr", "flush", "dev", &cfg.name]).output();
+                                                    for cidr in &cfg.ipv4_addresses {
+                                                        let oa = std::process::Command::new("/usr/sbin/ip").args(["addr", "add", cidr, "dev", &cfg.name]).output().map_err(|e| format!("{e}"))?;
+                                                        if !oa.status.success() {
+                                                            return Err(format!("ip addr add {cidr}: {}", String::from_utf8_lossy(&oa.stderr).trim()));
+                                                        }
+                                                    }
+                                                    if !cfg.ipv4_gateway.is_empty() {
+                                                        let og = std::process::Command::new("/usr/sbin/ip").args(["route", "replace", "default", "via", &cfg.ipv4_gateway, "dev", &cfg.name, "metric", &cfg.ipv4_metric.to_string()]).output().map_err(|e| format!("{e}"))?;
+                                                        if !og.status.success() {
+                                                            return Err(format!("ip route default: {}", String::from_utf8_lossy(&og.stderr).trim()));
+                                                        }
+                                                    }
+                                                }
+                                                "disabled" => {
+                                                    let _ = std::process::Command::new("/usr/sbin/ip").args(["-4", "addr", "flush", "dev", &cfg.name]).output();
+                                                }
+                                                "dhcp" => {
+                                                    let _ = std::process::Command::new("dhclient").args(["-1", "-nw", &cfg.name]).output();
+                                                }
+                                                _ => {}
+                                            }
+                                            match cfg.ipv6_mode.as_str() {
+                                                "static" => {
+                                                    for cidr6 in &cfg.ipv6_addresses {
+                                                        let oa = std::process::Command::new("/usr/sbin/ip").args(["-6", "addr", "replace", cidr6, "dev", &cfg.name]).output().map_err(|e| format!("{e}"))?;
+                                                        if !oa.status.success() {
+                                                            return Err(format!("ip -6 addr {cidr6}: {}", String::from_utf8_lossy(&oa.stderr).trim()));
+                                                        }
+                                                    }
+                                                    if !cfg.ipv6_gateway.is_empty() {
+                                                        let _ = std::process::Command::new("/usr/sbin/ip").args(["-6", "route", "replace", "default", "via", &cfg.ipv6_gateway, "dev", &cfg.name, "metric", &cfg.ipv6_metric.to_string()]).output();
+                                                    }
+                                                }
+                                                "disabled" => {
+                                                    let _ = std::process::Command::new("/usr/sbin/ip").args(["-6", "addr", "flush", "scope", "global", "dev", &cfg.name]).output();
+                                                }
+                                                _ => {}
+                                            }
+                                            Ok(())
+                                        })();
+                                        match apply_res {
+                                            Ok(()) => {
+                                                st.audit.record(cid, "aegis-web", "ipc", "network_iface_apply", &cfg.name, "ok", &cfg.role);
+                                                make_ok(obj(vec![
+                                                    ("interface", Value::String(cfg.name)),
+                                                    ("status", Value::String("applied".into())),
+                                                    ("backend", Value::String(aegis::network::detect_network_backend().into())),
+                                                    ("config_file", Value::String(cfg_path.display().to_string())),
+                                                ]))
+                                            }
+                                            Err(e) => {
+                                                if prev_exists {
+                                                    let _ = std::fs::copy(&bak_path, &cfg_path);
+                                                } else {
+                                                    let _ = std::fs::remove_file(&cfg_path);
+                                                }
+                                                make_err(format!("interface apply failed (config rolled back): {e}"))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            "network_route_apply" => {
+                let action = req.get_str("action").unwrap_or("upsert").trim();
+                let rt_val = req.get("route").unwrap_or(&req);
+                match aegis::network::StaticRoute::from_json(rt_val) {
+                    Err(e) => make_err(e),
+                    Ok(rt) => {
+                        let mut args: Vec<String> = Vec::new();
+                        if rt.family == "ipv6" {
+                            args.push("-6".into());
+                        }
+                        args.push("route".into());
+                        if action == "delete" || !rt.enabled {
+                            args.push("del".into());
+                        } else {
+                            args.push("replace".into());
+                        }
+                        args.push(rt.destination.clone());
+                        if !rt.gateway.is_empty() {
+                            args.push("via".into());
+                            args.push(rt.gateway.clone());
+                        }
+                        if let Some(ref iface) = rt.interface {
+                            args.push("dev".into());
+                            args.push(iface.clone());
+                        }
+                        if action != "delete" && rt.enabled {
+                            args.push("metric".into());
+                            args.push(rt.metric.to_string());
+                        }
+                        if rt.table != "main" {
+                            args.push("table".into());
+                            args.push(rt.table.clone());
+                        }
+                        match std::process::Command::new("/usr/sbin/ip").args(&args).output() {
+                            Ok(o) if o.status.success() || action == "delete" => {
+                                st.audit.record(cid, "aegis-web", "ipc", "network_route_apply", &rt.destination, "ok", action);
+                                make_ok(obj(vec![("route", rt.to_json()), ("action", Value::String(action.into()))]))
+                            }
+                            Ok(o) => make_err(format!("ip route failed: {}", String::from_utf8_lossy(&o.stderr).trim())),
+                            Err(e) => make_err(format!("ip route spawn failed: {e}")),
+                        }
+                    }
+                }
+            }
+            "network_multiwan_apply" => {
+                let mode = req.get_str("mode").unwrap_or("failover").trim();
+                let links = req.get("links").and_then(|v| v.as_array()).map(|a| a.to_vec()).unwrap_or_default();
+                let mut healthy: Vec<(String, String, u64)> = Vec::new();
+                for l in links {
+                    if l.get_bool("healthy").unwrap_or(true) {
+                        let iface = l.get_str("interface").unwrap_or("").trim().to_string();
+                        let gw = l.get_str("gateway").unwrap_or("").trim().to_string();
+                        let weight = l.get_u64("weight").unwrap_or(1).max(1);
+                        if aegis::policy::validate_interface_name(&iface).is_ok() && gw.parse::<std::net::IpAddr>().is_ok() {
+                            healthy.push((iface, gw, weight));
+                        }
+                    }
+                }
+                if healthy.is_empty() {
+                    make_err("no healthy WAN links with valid interface and gateway")
+                } else {
+                    let mut args: Vec<String> = vec!["route".into(), "replace".into(), "default".into()];
+                    if mode == "load_balance" && healthy.len() > 1 {
+                        for (iface, gw, weight) in &healthy {
+                            args.extend(["nexthop".into(), "via".into(), gw.clone(), "dev".into(), iface.clone(), "weight".into(), weight.to_string()]);
+                        }
+                    } else {
+                        let (iface, gw, _) = &healthy[0];
+                        args.extend(["via".into(), gw.clone(), "dev".into(), iface.clone()]);
+                    }
+                    match std::process::Command::new("/usr/sbin/ip").args(&args).output() {
+                        Ok(o) if o.status.success() => {
+                            st.audit.record(cid, "aegis-web", "ipc", "network_multiwan_apply", mode, "ok", "applied");
+                            make_ok(obj(vec![("mode", Value::String(mode.into())), ("active_links", Value::Number(healthy.len() as f64))]))
+                        }
+                        Ok(o) => make_err(format!("multi-wan route failed: {}", String::from_utf8_lossy(&o.stderr).trim())),
+                        Err(e) => make_err(format!("ip route spawn failed: {e}")),
+                    }
+                }
+            }
+            "network_rollback" => {
+                let rb_dir = std::path::Path::new("/var/lib/aegis/network_rollback");
+                let last_p = rb_dir.join("last.json");
+                match std::fs::read_to_string(&last_p) {
+                    Err(_) => make_err("no network rollback snapshot available"),
+                    Ok(txt) => match aegis::json::parse(&txt) {
+                        Err(_) => make_err("corrupt rollback metadata"),
+                        Ok(meta) => {
+                            let ifname = meta.get_str("interface").unwrap_or("").to_string();
+                            let prev_exists = meta.get_bool("prev_exists").unwrap_or(false);
+                            if aegis::policy::validate_interface_name(&ifname).is_err() {
+                                make_err("invalid rollback interface")
+                            } else {
+                                let cfg_path = std::path::Path::new("/etc/network/interfaces.d").join(format!("aegis-{ifname}.cfg"));
+                                let bak_path = rb_dir.join(format!("aegis-{ifname}.cfg.bak"));
+                                if prev_exists && bak_path.exists() {
+                                    let _ = std::fs::copy(&bak_path, &cfg_path);
+                                    let _ = std::process::Command::new("ifdown").arg(&ifname).output();
+                                    let _ = std::process::Command::new("ifup").arg(&ifname).output();
+                                } else {
+                                    let _ = std::fs::remove_file(&cfg_path);
+                                }
+                                st.audit.record(cid, "aegis-web", "ipc", "network_rollback", &ifname, "ok", "restored");
+                                make_ok(obj(vec![("interface", Value::String(ifname)), ("status", Value::String("rolled_back".into()))]))
+                            }
+                        }
+                    }
+                }
+            }
             "apt_ctl" => {
                 const ALLOW_PKGS: &[&str] = &[
                     "mtr-tiny", "vnstat", "lldpd", "tcpdump", "iperf3", "bind9-dnsutils",

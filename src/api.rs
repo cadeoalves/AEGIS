@@ -44,6 +44,8 @@ pub struct AppState {
     pub fw_engine: FirewallEngine,
     pub policy: FirewallPolicy,
     pub zones: Vec<ZoneConfig>,
+    pub interface_configs: Vec<crate::network::InterfaceConfig>,
+    pub gateways: Vec<crate::network::GatewayConfig>,
     pub routes: Vec<StaticRoute>,
     pub dhcp_pools: Vec<DhcpPool>,
     pub address_groups: Vec<(String, Vec<String>)>,
@@ -140,6 +142,33 @@ impl AppState {
         let tls = TlsManager::new(&data_dir);
         let _ = tls.ensure_self_signed("aegis.local");
 
+        let mut interface_configs = Vec::new();
+        let mut gateways = Vec::new();
+        let mut routes = Vec::new();
+        if let Ok(cfg) = store.load_config() {
+            if let Some(Value::Array(arr)) = cfg.get("interface_configs") {
+                for item in arr {
+                    if let Ok(ic) = crate::network::InterfaceConfig::from_json(item) {
+                        interface_configs.push(ic);
+                    }
+                }
+            }
+            if let Some(Value::Array(arr)) = cfg.get("gateways") {
+                for item in arr {
+                    if let Ok(gw) = crate::network::GatewayConfig::from_json(item) {
+                        gateways.push(gw);
+                    }
+                }
+            }
+            if let Some(Value::Array(arr)) = cfg.get("routes") {
+                for item in arr {
+                    if let Ok(rt) = StaticRoute::from_json(item) {
+                        routes.push(rt);
+                    }
+                }
+            }
+        }
+
         Self {
             started_at: now_epoch(),
             version: crate::BUILD_VERSION,
@@ -154,7 +183,9 @@ impl AppState {
             fw_engine,
             policy,
             zones,
-            routes: Vec::new(),
+            interface_configs,
+            gateways,
+            routes,
             dhcp_pools: Vec::new(),
             address_groups: Vec::new(),
             dns_intel: DnsIntelEngine::default(),
@@ -176,6 +207,18 @@ impl AppState {
         map.insert(
             "zones".into(),
             Value::Array(self.zones.iter().map(|z| z.to_json()).collect()),
+        );
+        map.insert(
+            "interface_configs".into(),
+            Value::Array(self.interface_configs.iter().map(|i| i.to_json()).collect()),
+        );
+        map.insert(
+            "gateways".into(),
+            Value::Array(self.gateways.iter().map(|g| g.to_json()).collect()),
+        );
+        map.insert(
+            "routes".into(),
+            Value::Array(self.routes.iter().map(|r| r.to_json()).collect()),
         );
         root = Value::Object(map);
         let _ = self.store.save_config(&root);
@@ -2817,7 +2860,7 @@ fn route_api(
                 latency_ms: b.get("latency_ms").and_then(|n| n.as_f64()).unwrap_or(0.0),
                 jitter_ms: b.get("jitter_ms").and_then(|n| n.as_f64()).unwrap_or(0.0),
                 packet_loss_pct: b.get("packet_loss_pct").and_then(|n| n.as_f64()).unwrap_or(0.0),
-                up: b.get_bool("up").unwrap_or(false),
+                up: b.get_bool("up").unwrap_or(b.get_bool("healthy").unwrap_or(true)),
                 enabled: b.get_bool("enabled").unwrap_or(true),
             };
             match sw.upsert_link(link) {
@@ -2828,6 +2871,41 @@ fn route_api(
                     ("200 OK", sw.to_json())
                 }
                 Err(e) => ("400 Bad Request", obj(vec![("error", Value::String(e))])),
+            }
+        }
+        ("POST", "/api/v1/sdwan/apply") => {
+            let sess = match require_auth(st, req, true) { Ok(s) => s, Err(e) => return e };
+            if !sess.role.can_write_firewall() {
+                return ("403 Forbidden", obj(vec![("error", Value::String("insufficient role".into()))]));
+            }
+            let b = parse_body_json(req).unwrap_or_else(|_| obj(vec![]));
+            let mode = if b.get_str("mode").unwrap_or("failover") == "load_balance" { "load_balance" } else { "failover" };
+            let p = crate::sdwan::default_sdwan_path();
+            let mut sw = crate::sdwan::MultiWanState::load_from(&p);
+            let _ = sw.evaluate_failover(now_epoch());
+            let _ = sw.save_to(&p);
+            if let Some(ref sock) = st.fw_socket {
+                let links_j: Vec<Value> = sw.links.iter().filter(|l| l.enabled).map(|l| obj(vec![
+                    ("interface", Value::String(l.interface.clone())),
+                    ("gateway", Value::String(l.gateway.clone())),
+                    ("weight", Value::Number(l.weight as f64)),
+                    ("healthy", Value::Bool(l.up)),
+                ])).collect();
+                let payload = obj(vec![
+                    ("op", Value::String("network_multiwan_apply".into())),
+                    ("correlation_id", Value::String(cid.into())),
+                    ("mode", Value::String(mode.into())),
+                    ("links", Value::Array(links_j)),
+                ]);
+                match crate::ipc::call_agent(sock, &payload) {
+                    Ok(res) => {
+                        st.audit.record(cid, &sess.username, sess.role.as_str(), "sdwan_apply", mode, "ok", "applied");
+                        ("200 OK", obj(vec![("ok", Value::Bool(true)), ("mode", Value::String(mode.into())), ("sdwan", sw.to_json()), ("result", res)]))
+                    }
+                    Err(e) => ("400 Bad Request", obj(vec![("error", Value::String(e))])),
+                }
+            } else {
+                ("200 OK", obj(vec![("ok", Value::Bool(true)), ("mode", Value::String(mode.into())), ("sdwan", sw.to_json())]))
             }
         }
         ("GET", "/api/v1/ipam") => {
@@ -3130,8 +3208,176 @@ fn route_api(
             if let Err(e) = require_auth(st, req, false) {
                 return e;
             }
-            let list = discover_interfaces().into_iter().map(|i| i.to_json()).collect();
-            ("200 OK", obj(vec![("interfaces", Value::Array(list))]))
+            let backend = crate::network::detect_network_backend();
+            let discovered = discover_interfaces();
+            let mut merged = Vec::new();
+            for d in discovered {
+                let mut m = d.to_json().as_object().cloned().unwrap_or_default();
+                if let Some(cfg) = st.interface_configs.iter().find(|c| c.name == d.name) {
+                    let kernel_up = d.operstate.eq_ignore_ascii_case("up");
+                    let state = if cfg.reconciliation_state == "failed" {
+                        "failed"
+                    } else if cfg.enabled != kernel_up
+                        || (cfg.ipv4_mode == "static" && !cfg.ipv4_addresses.is_empty() && !cfg.ipv4_addresses.iter().all(|a| d.ipv4.contains(a)))
+                        || cfg.mtu != d.mtu
+                    {
+                        "externally_modified"
+                    } else {
+                        "applied"
+                    };
+                    let mut cfg_copy = cfg.clone();
+                    cfg_copy.reconciliation_state = state.into();
+                    m.insert("config".into(), cfg_copy.to_json());
+                    m.insert("role".into(), Value::String(cfg.role.clone()));
+                    m.insert("display_name".into(), Value::String(cfg.display_name.clone()));
+                    m.insert("description".into(), Value::String(cfg.description.clone()));
+                    m.insert("reconciliation_state".into(), Value::String(state.into()));
+                } else {
+                    let imported_role = if d.name == "lo" { "LOOPBACK" } else if d.ipv4.iter().any(|a| a.starts_with("10.120.1.")) { "MGMT" } else { "OTHER" };
+                    m.insert("role".into(), Value::String(imported_role.into()));
+                    m.insert("display_name".into(), Value::String(d.name.clone()));
+                    m.insert("description".into(), Value::String("Imported from Linux kernel".into()));
+                    m.insert("reconciliation_state".into(), Value::String("imported".into()));
+                }
+                merged.push(Value::Object(m));
+            }
+            let rb_avail = std::path::Path::new("/var/lib/aegis/network_rollback/last.json").exists();
+            ("200 OK", obj(vec![
+                ("backend", Value::String(backend.into())),
+                ("interfaces", Value::Array(merged)),
+                ("rollback_available", Value::Bool(rb_avail)),
+            ]))
+        }
+        ("POST", "/api/v1/interfaces/config") => {
+            let sess = match require_auth(st, req, true) { Ok(s) => s, Err(e) => return e };
+            if !sess.role.can_write_firewall() {
+                return ("403 Forbidden", obj(vec![("error", Value::String("insufficient role".into()))]));
+            }
+            let Ok(b) = parse_body_json(req) else {
+                return ("400 Bad Request", obj(vec![("error", Value::String("invalid JSON".into()))]));
+            };
+            let Ok(mut cfg) = crate::network::InterfaceConfig::from_json(&b) else {
+                return ("400 Bad Request", obj(vec![("error", Value::String("invalid interface configuration".into()))]));
+            };
+            if cfg.name == "lo" {
+                return ("400 Bad Request", obj(vec![("error", Value::String("loopback interface cannot be modified".into()))]));
+            }
+            if let Err(e) = cfg.validate(&st.interface_configs) {
+                return ("400 Bad Request", obj(vec![("error", Value::String(e))]));
+            }
+            let apply_now = b.get_bool("apply").unwrap_or(true);
+            if apply_now {
+                let Some(ref sock) = st.fw_socket else {
+                    return ("503 Service Unavailable", obj(vec![("error", Value::String("privileged fw-agent socket unavailable".into()))]));
+                };
+                let payload = obj(vec![
+                    ("op", Value::String("network_iface_apply".into())),
+                    ("correlation_id", Value::String(cid.into())),
+                    ("config", cfg.to_json()),
+                    ("routes", Value::Array(st.routes.iter().map(|r| r.to_json()).collect())),
+                ]);
+                match crate::ipc::call_agent(sock, &payload) {
+                    Ok(res) => {
+                        cfg.reconciliation_state = "applied".into();
+                        cfg.last_error.clear();
+                        st.interface_configs.retain(|c| c.name != cfg.name);
+                        st.interface_configs.push(cfg.clone());
+                        st.persist_config();
+                        st.audit.record(cid, &sess.username, sess.role.as_str(), "network_iface_apply", &cfg.name, "ok", &cfg.role);
+                        ("200 OK", obj(vec![("ok", Value::Bool(true)), ("result", res), ("config", cfg.to_json())]))
+                    }
+                    Err(e) => {
+                        cfg.reconciliation_state = "failed".into();
+                        cfg.last_error = e.clone();
+                        st.audit.record(cid, &sess.username, sess.role.as_str(), "network_iface_apply", &cfg.name, "err", &e);
+                        ("400 Bad Request", obj(vec![("error", Value::String(e))]))
+                    }
+                }
+            } else {
+                cfg.reconciliation_state = "pending".into();
+                st.interface_configs.retain(|c| c.name != cfg.name);
+                st.interface_configs.push(cfg.clone());
+                st.persist_config();
+                st.audit.record(cid, &sess.username, sess.role.as_str(), "network_iface_stage", &cfg.name, "ok", "pending");
+                ("200 OK", obj(vec![("ok", Value::Bool(true)), ("config", cfg.to_json())]))
+            }
+        }
+        ("POST", "/api/v1/interfaces/toggle") => {
+            let sess = match require_auth(st, req, true) { Ok(s) => s, Err(e) => return e };
+            if !sess.role.can_write_firewall() {
+                return ("403 Forbidden", obj(vec![("error", Value::String("insufficient role".into()))]));
+            }
+            let Ok(b) = parse_body_json(req) else {
+                return ("400 Bad Request", obj(vec![("error", Value::String("invalid JSON".into()))]));
+            };
+            let name = b.get_str("name").unwrap_or("").trim().to_string();
+            let enabled = b.get_bool("enabled").unwrap_or(true);
+            let Some(ref sock) = st.fw_socket else {
+                return ("503 Service Unavailable", obj(vec![("error", Value::String("privileged fw-agent socket unavailable".into()))]));
+            };
+            let mut cfg = st.interface_configs.iter().find(|c| c.name == name).cloned().unwrap_or_else(|| {
+                let disc = discover_interfaces().into_iter().find(|d| d.name == name);
+                crate::network::InterfaceConfig {
+                    name: name.clone(),
+                    display_name: name.clone(),
+                    description: String::new(),
+                    enabled,
+                    role: "OTHER".into(),
+                    ipv4_mode: if disc.as_ref().map(|d| !d.ipv4.is_empty()).unwrap_or(false) { "static".into() } else { "disabled".into() },
+                    ipv4_addresses: disc.as_ref().map(|d| d.ipv4.clone()).unwrap_or_default(),
+                    ipv4_gateway: String::new(),
+                    ipv4_dns: Vec::new(),
+                    ipv4_metric: 100,
+                    accept_dhcp_routes: true,
+                    accept_dhcp_dns: true,
+                    ipv6_mode: "disabled".into(),
+                    ipv6_addresses: Vec::new(),
+                    ipv6_gateway: String::new(),
+                    ipv6_dns: Vec::new(),
+                    ipv6_metric: 100,
+                    mtu: disc.map(|d| d.mtu).unwrap_or(1500),
+                    reconciliation_state: "pending".into(),
+                    last_error: String::new(),
+                }
+            });
+            cfg.enabled = enabled;
+            let payload = obj(vec![
+                ("op", Value::String("network_iface_apply".into())),
+                ("correlation_id", Value::String(cid.into())),
+                ("config", cfg.to_json()),
+                ("routes", Value::Array(st.routes.iter().map(|r| r.to_json()).collect())),
+            ]);
+            match crate::ipc::call_agent(sock, &payload) {
+                Ok(res) => {
+                    cfg.reconciliation_state = "applied".into();
+                    st.interface_configs.retain(|c| c.name != name);
+                    st.interface_configs.push(cfg);
+                    st.persist_config();
+                    st.audit.record(cid, &sess.username, sess.role.as_str(), "network_iface_toggle", &name, "ok", if enabled { "up" } else { "down" });
+                    ("200 OK", res)
+                }
+                Err(e) => ("400 Bad Request", obj(vec![("error", Value::String(e))])),
+            }
+        }
+        ("POST", "/api/v1/interfaces/rollback") => {
+            let sess = match require_auth(st, req, true) { Ok(s) => s, Err(e) => return e };
+            if !sess.role.can_write_firewall() {
+                return ("403 Forbidden", obj(vec![("error", Value::String("insufficient role".into()))]));
+            }
+            let Some(ref sock) = st.fw_socket else {
+                return ("503 Service Unavailable", obj(vec![("error", Value::String("privileged fw-agent socket unavailable".into()))]));
+            };
+            let payload = obj(vec![
+                ("op", Value::String("network_rollback".into())),
+                ("correlation_id", Value::String(cid.into())),
+            ]);
+            match crate::ipc::call_agent(sock, &payload) {
+                Ok(res) => {
+                    st.audit.record(cid, &sess.username, sess.role.as_str(), "network_rollback", "interfaces", "ok", "rolled back");
+                    ("200 OK", res)
+                }
+                Err(e) => ("400 Bad Request", obj(vec![("error", Value::String(e))])),
+            }
         }
         ("POST", "/api/v1/interfaces/apply") => {
             let sess = match require_auth(st, req, true) { Ok(s) => s, Err(e) => return e };
@@ -3196,11 +3442,101 @@ fn route_api(
             ("200 OK", obj(vec![("ok", Value::Bool(true))]))
         }
 
+        ("GET", "/api/v1/gateways") => {
+            if let Err(e) = require_auth(st, req, false) {
+                return e;
+            }
+            ("200 OK", obj(vec![
+                ("gateways", Value::Array(st.gateways.iter().map(|g| g.to_json()).collect())),
+            ]))
+        }
+        ("POST", "/api/v1/gateways") => {
+            let sess = match require_auth(st, req, true) { Ok(s) => s, Err(e) => return e };
+            if !sess.role.can_write_firewall() {
+                return ("403 Forbidden", obj(vec![("error", Value::String("insufficient role".into()))]));
+            }
+            let Ok(b) = parse_body_json(req) else {
+                return ("400 Bad Request", obj(vec![("error", Value::String("invalid JSON".into()))]));
+            };
+            let mut gw = match crate::network::GatewayConfig::from_json(&b) {
+                Ok(g) => g,
+                Err(e) => return ("400 Bad Request", obj(vec![("error", Value::String(e))])),
+            };
+            if gw.is_default {
+                for other in &mut st.gateways {
+                    if other.family == gw.family && other.id != gw.id {
+                        other.is_default = false;
+                    }
+                }
+            }
+            crate::network::probe_gateway(&mut gw);
+            if gw.is_default && gw.enabled {
+                if let Some(ref sock) = st.fw_socket {
+                    let def_dst = if gw.family == "ipv6" { "::/0" } else { "0.0.0.0/0" };
+                    let r_payload = obj(vec![
+                        ("op", Value::String("network_route_apply".into())),
+                        ("correlation_id", Value::String(cid.into())),
+                        ("action", Value::String("upsert".into())),
+                        ("route", obj(vec![
+                            ("destination", Value::String(def_dst.into())),
+                            ("gateway", Value::String(gw.gateway_ip.clone())),
+                            ("interface", Value::String(gw.interface.clone())),
+                            ("family", Value::String(gw.family.clone())),
+                            ("metric", Value::Number(gw.metric as f64)),
+                            ("enabled", Value::Bool(true)),
+                        ])),
+                    ]);
+                    let _ = crate::ipc::call_agent(sock, &r_payload);
+                }
+            }
+            let gid = gw.id.clone();
+            st.gateways.retain(|g| g.id != gid);
+            st.gateways.push(gw.clone());
+            st.persist_config();
+            st.audit.record(cid, &sess.username, sess.role.as_str(), "upsert_gateway", &gid, "ok", &gw.gateway_ip);
+            ("200 OK", obj(vec![("ok", Value::Bool(true)), ("gateway", gw.to_json())]))
+        }
+        ("POST", "/api/v1/gateways/delete") => {
+            let sess = match require_auth(st, req, true) { Ok(s) => s, Err(e) => return e };
+            if !sess.role.can_write_firewall() {
+                return ("403 Forbidden", obj(vec![("error", Value::String("insufficient role".into()))]));
+            }
+            let Ok(b) = parse_body_json(req) else {
+                return ("400 Bad Request", obj(vec![("error", Value::String("invalid JSON".into()))]));
+            };
+            let gid = b.get_str("id").unwrap_or("").trim().to_string();
+            st.gateways.retain(|g| g.id != gid);
+            st.persist_config();
+            st.audit.record(cid, &sess.username, sess.role.as_str(), "delete_gateway", &gid, "ok", "deleted");
+            ("200 OK", obj(vec![("ok", Value::Bool(true))]))
+        }
+        ("POST", "/api/v1/gateways/probe") => {
+            let sess = match require_auth(st, req, true) { Ok(s) => s, Err(e) => return e };
+            if !sess.role.can_write_firewall() {
+                return ("403 Forbidden", obj(vec![("error", Value::String("insufficient role".into()))]));
+            }
+            let b = parse_body_json(req).unwrap_or_else(|_| obj(vec![]));
+            let target_id = b.get_str("id").unwrap_or("").trim().to_string();
+            for gw in &mut st.gateways {
+                if target_id.is_empty() || gw.id == target_id {
+                    crate::network::probe_gateway(gw);
+                }
+            }
+            st.persist_config();
+            ("200 OK", obj(vec![
+                ("gateways", Value::Array(st.gateways.iter().map(|g| g.to_json()).collect())),
+            ]))
+        }
+
         ("GET", "/api/v1/routes") => {
             if let Err(e) = require_auth(st, req, false) {
                 return e;
             }
-            ("200 OK", obj(vec![("routes", Value::Array(st.routes.iter().map(|r| r.to_json()).collect()))]))
+            ("200 OK", obj(vec![
+                ("backend", Value::String(crate::network::detect_network_backend().into())),
+                ("routes", Value::Array(st.routes.iter().map(|r| r.to_json()).collect())),
+                ("kernel_routes", Value::Array(crate::network::discover_kernel_routes())),
+            ]))
         }
 
         ("POST", "/api/v1/routes") => {
@@ -3214,18 +3550,53 @@ fn route_api(
             let Ok(b) = parse_body_json(req) else {
                 return ("400 Bad Request", obj(vec![("error", Value::String("invalid JSON".into()))]));
             };
-            let route = StaticRoute {
-                destination: b.get_str("destination").unwrap_or("").into(),
-                gateway: b.get_str("gateway").unwrap_or("").into(),
-                interface: b.get_str("interface").filter(|s| !s.is_empty()).map(str::to_string),
-                metric: b.get_u64("metric").unwrap_or(100) as u32,
+            let route = match StaticRoute::from_json(&b) {
+                Ok(r) => r,
+                Err(e) => return ("400 Bad Request", obj(vec![("error", Value::String(e))])),
             };
-            if let Err(e) = route.validate() {
-                return ("400 Bad Request", obj(vec![("error", Value::String(e))]));
+            if let Some(ref sock) = st.fw_socket {
+                let payload = obj(vec![
+                    ("op", Value::String("network_route_apply".into())),
+                    ("correlation_id", Value::String(cid.into())),
+                    ("action", Value::String("upsert".into())),
+                    ("route", route.to_json()),
+                ]);
+                if let Err(e) = crate::ipc::call_agent(sock, &payload) {
+                    return ("400 Bad Request", obj(vec![("error", Value::String(e))]));
+                }
             }
-            st.routes.push(route);
-            st.audit.record(cid, &sess.username, sess.role.as_str(), "add_route", "routes", "ok", "static route added");
-            ("201 Created", obj(vec![("ok", Value::Bool(true))]))
+            let rid = route.id.clone();
+            st.routes.retain(|r| r.id != rid);
+            st.routes.push(route.clone());
+            st.persist_config();
+            st.audit.record(cid, &sess.username, sess.role.as_str(), "upsert_route", &rid, "ok", &route.destination);
+            ("201 Created", obj(vec![("ok", Value::Bool(true)), ("route", route.to_json())]))
+        }
+
+        ("POST", "/api/v1/routes/delete") => {
+            let sess = match require_auth(st, req, true) { Ok(s) => s, Err(e) => return e };
+            if !sess.role.can_write_firewall() {
+                return ("403 Forbidden", obj(vec![("error", Value::String("insufficient role".into()))]));
+            }
+            let Ok(b) = parse_body_json(req) else {
+                return ("400 Bad Request", obj(vec![("error", Value::String("invalid JSON".into()))]));
+            };
+            let rid = b.get_str("id").unwrap_or("").trim().to_string();
+            if let Some(existing) = st.routes.iter().find(|r| r.id == rid).cloned() {
+                if let Some(ref sock) = st.fw_socket {
+                    let payload = obj(vec![
+                        ("op", Value::String("network_route_apply".into())),
+                        ("correlation_id", Value::String(cid.into())),
+                        ("action", Value::String("delete".into())),
+                        ("route", existing.to_json()),
+                    ]);
+                    let _ = crate::ipc::call_agent(sock, &payload);
+                }
+            }
+            st.routes.retain(|r| r.id != rid);
+            st.persist_config();
+            st.audit.record(cid, &sess.username, sess.role.as_str(), "delete_route", &rid, "ok", "deleted");
+            ("200 OK", obj(vec![("ok", Value::Bool(true))]))
         }
 
         ("GET", "/api/v1/firewall") => {

@@ -14,21 +14,40 @@ pub struct DiscoveredInterface {
     pub mac: String,
     pub mtu: u32,
     pub operstate: String,
+    pub carrier: bool,
+    pub driver: String,
+    pub speed_mbps: Option<u64>,
+    pub duplex: String,
     pub rx_bytes: u64,
     pub tx_bytes: u64,
+    pub rx_errors: u64,
+    pub tx_errors: u64,
+    pub rx_dropped: u64,
+    pub tx_dropped: u64,
     pub ipv4: Vec<String>,
     pub ipv6: Vec<String>,
 }
 
 impl DiscoveredInterface {
     pub fn to_json(&self) -> Value {
+        let mut addrs = self.ipv4.clone();
+        addrs.extend(self.ipv6.clone());
         obj(vec![
             ("name", Value::String(self.name.clone())),
             ("mac", Value::String(self.mac.clone())),
             ("mtu", Value::Number(self.mtu as f64)),
             ("operstate", Value::String(self.operstate.clone())),
+            ("state", Value::String(self.operstate.clone())),
+            ("carrier", Value::Bool(self.carrier)),
+            ("driver", Value::String(self.driver.clone())),
+            ("speed_mbps", self.speed_mbps.map(|v| Value::Number(v as f64)).unwrap_or(Value::Null)),
+            ("duplex", Value::String(self.duplex.clone())),
             ("rx_bytes", Value::Number(self.rx_bytes as f64)),
             ("tx_bytes", Value::Number(self.tx_bytes as f64)),
+            ("rx_errors", Value::Number(self.rx_errors as f64)),
+            ("tx_errors", Value::Number(self.tx_errors as f64)),
+            ("rx_dropped", Value::Number(self.rx_dropped as f64)),
+            ("tx_dropped", Value::Number(self.tx_dropped as f64)),
             (
                 "ipv4",
                 Value::Array(self.ipv4.iter().map(|s| Value::String(s.clone())).collect()),
@@ -36,6 +55,10 @@ impl DiscoveredInterface {
             (
                 "ipv6",
                 Value::Array(self.ipv6.iter().map(|s| Value::String(s.clone())).collect()),
+            ),
+            (
+                "addresses",
+                Value::Array(addrs.into_iter().map(Value::String).collect()),
             ),
         ])
     }
@@ -91,16 +114,38 @@ pub fn discover_interfaces() -> Vec<DiscoveredInterface> {
         let mac = read_trim("address");
         let mtu = read_trim("mtu").parse().unwrap_or(1500);
         let operstate = read_trim("operstate");
+        let carrier = read_trim("carrier") == "1";
+        let driver = fs::read_link(base.join("device/driver"))
+            .ok()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| if name == "lo" { "loopback".into() } else { "virtual".into() });
+        let speed_mbps = read_trim("speed").parse::<i64>().ok().and_then(|v| if v > 0 { Some(v as u64) } else { None });
+        let duplex = {
+            let d = read_trim("duplex");
+            if d.is_empty() { "unknown".into() } else { d }
+        };
         let rx_bytes = read_trim("statistics/rx_bytes").parse().unwrap_or(0);
         let tx_bytes = read_trim("statistics/tx_bytes").parse().unwrap_or(0);
+        let rx_errors = read_trim("statistics/rx_errors").parse().unwrap_or(0);
+        let tx_errors = read_trim("statistics/tx_errors").parse().unwrap_or(0);
+        let rx_dropped = read_trim("statistics/rx_dropped").parse().unwrap_or(0);
+        let tx_dropped = read_trim("statistics/tx_dropped").parse().unwrap_or(0);
         let (ipv4, ipv6) = addrs_by_if.remove(&name).unwrap_or_default();
         result.push(DiscoveredInterface {
             name,
             mac,
             mtu,
             operstate,
+            carrier,
+            driver,
+            speed_mbps,
+            duplex,
             rx_bytes,
             tx_bytes,
+            rx_errors,
+            tx_errors,
+            rx_dropped,
+            tx_dropped,
             ipv4,
             ipv6,
         });
@@ -146,27 +191,81 @@ impl ZoneConfig {
 
 #[derive(Debug, Clone)]
 pub struct StaticRoute {
+    pub id: String,
     pub destination: String,
     pub gateway: String,
     pub interface: Option<String>,
+    pub family: String,
     pub metric: u32,
+    pub table: String,
+    pub description: String,
+    pub enabled: bool,
 }
 
 impl StaticRoute {
+    pub fn from_json(v: &Value) -> Result<Self, String> {
+        let destination = v.get_str("destination").unwrap_or("").trim().to_string();
+        let gateway = v.get_str("gateway").unwrap_or("").trim().to_string();
+        let interface = v
+            .get_str("interface")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let family = v
+            .get_str("family")
+            .map(|s| s.trim().to_lowercase())
+            .filter(|s| s == "ipv4" || s == "ipv6")
+            .unwrap_or_else(|| if destination.contains(':') || gateway.contains(':') { "ipv6".into() } else { "ipv4".into() });
+        let metric = v.get_u64("metric").unwrap_or(100) as u32;
+        let table = v
+            .get_str("table")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("main")
+            .to_string();
+        let description = v.get_str("description").unwrap_or("").trim().to_string();
+        let enabled = v.get_bool("enabled").unwrap_or(true);
+        let id = v
+            .get_str("id")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("rt-{}-{}", destination.replace(['/', ':'], "_"), metric));
+        let r = Self { id, destination, gateway, interface, family, metric, table, description, enabled };
+        r.validate()?;
+        Ok(r)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
-        parse_cidr_or_ip(&self.destination).map_err(|_| "invalid route destination".to_string())?;
-        let _: IpAddr = self
-            .gateway
-            .parse()
-            .map_err(|_| "invalid gateway IP".to_string())?;
+        if self.destination != "default" {
+            parse_cidr_or_ip(&self.destination).map_err(|_| "invalid route destination".to_string())?;
+        }
+        if !self.gateway.is_empty() {
+            let gw: IpAddr = self
+                .gateway
+                .parse()
+                .map_err(|_| "invalid gateway IP".to_string())?;
+            if self.family == "ipv4" && !gw.is_ipv4() {
+                return Err("IPv4 route requires IPv4 gateway".into());
+            }
+            if self.family == "ipv6" && !gw.is_ipv6() {
+                return Err("IPv6 route requires IPv6 gateway".into());
+            }
+        } else if self.interface.is_none() {
+            return Err("route must specify gateway or interface".into());
+        }
         if let Some(ref iface) = self.interface {
             validate_interface_name(iface).map_err(|e| format!("{e:?}"))?;
+        }
+        if !self.table.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') || self.table.is_empty() {
+            return Err("invalid routing table name".into());
         }
         Ok(())
     }
 
     pub fn to_json(&self) -> Value {
         obj(vec![
+            ("id", Value::String(self.id.clone())),
             ("destination", Value::String(self.destination.clone())),
             ("gateway", Value::String(self.gateway.clone())),
             (
@@ -176,9 +275,542 @@ impl StaticRoute {
                     .map(|s| Value::String(s.clone()))
                     .unwrap_or(Value::Null),
             ),
+            ("family", Value::String(self.family.clone())),
             ("metric", Value::Number(self.metric as f64)),
+            ("table", Value::String(self.table.clone())),
+            ("description", Value::String(self.description.clone())),
+            ("enabled", Value::Bool(self.enabled)),
         ])
     }
+}
+
+/// Detect the authoritative Linux networking backend on this host.
+pub fn detect_network_backend() -> &'static str {
+    let is_active = |svc: &str| {
+        Command::new("systemctl")
+            .args(["is-active", "--quiet", svc])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    };
+    if is_active("networking") || Path::new("/etc/network/interfaces").exists() {
+        "ifupdown"
+    } else if is_active("systemd-networkd") {
+        "systemd-networkd"
+    } else {
+        "iproute2"
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct InterfaceConfig {
+    pub name: String,
+    pub display_name: String,
+    pub description: String,
+    pub enabled: bool,
+    pub role: String,
+    pub ipv4_mode: String,
+    pub ipv4_addresses: Vec<String>,
+    pub ipv4_gateway: String,
+    pub ipv4_dns: Vec<String>,
+    pub ipv4_metric: u32,
+    pub accept_dhcp_routes: bool,
+    pub accept_dhcp_dns: bool,
+    pub ipv6_mode: String,
+    pub ipv6_addresses: Vec<String>,
+    pub ipv6_gateway: String,
+    pub ipv6_dns: Vec<String>,
+    pub ipv6_metric: u32,
+    pub mtu: u32,
+    pub reconciliation_state: String,
+    pub last_error: String,
+}
+
+impl InterfaceConfig {
+    pub fn from_json(v: &Value) -> Result<Self, String> {
+        let name = v.get_str("name").unwrap_or("").trim().to_string();
+        let str_arr = |k: &str| -> Vec<String> {
+            v.get(k)
+                .and_then(|x| x.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|s| s.as_str().map(|t| t.trim().to_string()))
+                        .filter(|s| !s.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let cfg = Self {
+            name: name.clone(),
+            display_name: v
+                .get_str("display_name")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&name)
+                .to_string(),
+            description: v.get_str("description").unwrap_or("").trim().to_string(),
+            enabled: v.get_bool("enabled").unwrap_or(true),
+            role: v
+                .get_str("role")
+                .map(|s| s.trim().to_uppercase())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "OTHER".into()),
+            ipv4_mode: v
+                .get_str("ipv4_mode")
+                .map(|s| s.trim().to_lowercase())
+                .filter(|s| matches!(s.as_str(), "disabled" | "static" | "dhcp" | "pppoe"))
+                .unwrap_or_else(|| "disabled".into()),
+            ipv4_addresses: str_arr("ipv4_addresses"),
+            ipv4_gateway: v.get_str("ipv4_gateway").unwrap_or("").trim().to_string(),
+            ipv4_dns: str_arr("ipv4_dns"),
+            ipv4_metric: v.get_u64("ipv4_metric").unwrap_or(100) as u32,
+            accept_dhcp_routes: v.get_bool("accept_dhcp_routes").unwrap_or(true),
+            accept_dhcp_dns: v.get_bool("accept_dhcp_dns").unwrap_or(true),
+            ipv6_mode: v
+                .get_str("ipv6_mode")
+                .map(|s| s.trim().to_lowercase())
+                .filter(|s| matches!(s.as_str(), "disabled" | "static" | "dhcpv6" | "slaac" | "pd"))
+                .unwrap_or_else(|| "disabled".into()),
+            ipv6_addresses: str_arr("ipv6_addresses"),
+            ipv6_gateway: v.get_str("ipv6_gateway").unwrap_or("").trim().to_string(),
+            ipv6_dns: str_arr("ipv6_dns"),
+            ipv6_metric: v.get_u64("ipv6_metric").unwrap_or(100) as u32,
+            mtu: v.get_u64("mtu").unwrap_or(1500) as u32,
+            reconciliation_state: v
+                .get_str("reconciliation_state")
+                .unwrap_or("pending")
+                .to_string(),
+            last_error: v.get_str("last_error").unwrap_or("").to_string(),
+        };
+        Ok(cfg)
+    }
+
+    pub fn validate(&self, peers: &[InterfaceConfig]) -> Result<(), String> {
+        validate_interface_name(&self.name).map_err(|e| format!("{e:?}"))?;
+        if !(576..=9216).contains(&self.mtu) {
+            return Err("MTU must be between 576 and 9216".into());
+        }
+        if self.role.is_empty()
+            || !self
+                .role
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            return Err("invalid interface role".into());
+        }
+        if self.ipv4_mode == "static" && self.ipv4_addresses.is_empty() {
+            return Err("static IPv4 mode requires at least one CIDR address".into());
+        }
+        for cidr in &self.ipv4_addresses {
+            let (ip_str, pfx) = cidr
+                .split_once('/')
+                .ok_or_else(|| format!("IPv4 address '{cidr}' must include prefix length (e.g. /24)"))?;
+            let ip: std::net::Ipv4Addr = ip_str
+                .parse()
+                .map_err(|_| format!("invalid IPv4 address '{ip_str}'"))?;
+            let plen: u8 = pfx
+                .parse()
+                .map_err(|_| format!("invalid IPv4 prefix length '{pfx}'"))?;
+            if plen > 32 {
+                return Err(format!("invalid IPv4 prefix length '/{plen}'"));
+            }
+            for other in peers {
+                if other.name == self.name || !other.enabled {
+                    continue;
+                }
+                for o_cidr in &other.ipv4_addresses {
+                    if o_cidr == cidr {
+                        return Err(format!("duplicate IPv4 address '{cidr}' already assigned to {}", other.name));
+                    }
+                    if let Some((o_ip_s, o_pfx_s)) = o_cidr.split_once('/') {
+                        if let (Ok(o_ip), Ok(o_plen)) = (o_ip_s.parse::<std::net::Ipv4Addr>(), o_pfx_s.parse::<u8>()) {
+                            let min_p = plen.min(o_plen);
+                            let mask = if min_p == 0 { 0 } else { u32::MAX << (32 - min_p) };
+                            if (u32::from(ip) & mask) == (u32::from(o_ip) & mask) {
+                                return Err(format!("IPv4 subnet '{cidr}' overlaps with '{o_cidr}' on {}", other.name));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !self.ipv4_gateway.is_empty() {
+            let _: std::net::Ipv4Addr = self
+                .ipv4_gateway
+                .parse()
+                .map_err(|_| format!("invalid IPv4 gateway '{}'", self.ipv4_gateway))?;
+        }
+        for dns in &self.ipv4_dns {
+            let _: std::net::Ipv4Addr = dns
+                .parse()
+                .map_err(|_| format!("invalid IPv4 DNS '{}'", dns))?;
+        }
+        if self.ipv6_mode == "static" && self.ipv6_addresses.is_empty() {
+            return Err("static IPv6 mode requires at least one CIDR address".into());
+        }
+        for cidr in &self.ipv6_addresses {
+            let (ip_str, pfx) = cidr
+                .split_once('/')
+                .ok_or_else(|| format!("IPv6 address '{cidr}' must include prefix length (e.g. /64)"))?;
+            let _: std::net::Ipv6Addr = ip_str
+                .parse()
+                .map_err(|_| format!("invalid IPv6 address '{ip_str}'"))?;
+            let plen: u8 = pfx
+                .parse()
+                .map_err(|_| format!("invalid IPv6 prefix length '{pfx}'"))?;
+            if plen > 128 {
+                return Err(format!("invalid IPv6 prefix length '/{plen}'"));
+            }
+        }
+        if !self.ipv6_gateway.is_empty() {
+            let _: std::net::Ipv6Addr = self
+                .ipv6_gateway
+                .parse()
+                .map_err(|_| format!("invalid IPv6 gateway '{}'", self.ipv6_gateway))?;
+        }
+        for dns in &self.ipv6_dns {
+            let _: std::net::Ipv6Addr = dns
+                .parse()
+                .map_err(|_| format!("invalid IPv6 DNS '{}'", dns))?;
+        }
+        Ok(())
+    }
+
+    pub fn to_json(&self) -> Value {
+        let arr = |v: &[String]| Value::Array(v.iter().map(|s| Value::String(s.clone())).collect());
+        obj(vec![
+            ("name", Value::String(self.name.clone())),
+            ("display_name", Value::String(self.display_name.clone())),
+            ("description", Value::String(self.description.clone())),
+            ("enabled", Value::Bool(self.enabled)),
+            ("role", Value::String(self.role.clone())),
+            ("ipv4_mode", Value::String(self.ipv4_mode.clone())),
+            ("ipv4_addresses", arr(&self.ipv4_addresses)),
+            ("ipv4_gateway", Value::String(self.ipv4_gateway.clone())),
+            ("ipv4_dns", arr(&self.ipv4_dns)),
+            ("ipv4_metric", Value::Number(self.ipv4_metric as f64)),
+            ("accept_dhcp_routes", Value::Bool(self.accept_dhcp_routes)),
+            ("accept_dhcp_dns", Value::Bool(self.accept_dhcp_dns)),
+            ("ipv6_mode", Value::String(self.ipv6_mode.clone())),
+            ("ipv6_addresses", arr(&self.ipv6_addresses)),
+            ("ipv6_gateway", Value::String(self.ipv6_gateway.clone())),
+            ("ipv6_dns", arr(&self.ipv6_dns)),
+            ("ipv6_metric", Value::Number(self.ipv6_metric as f64)),
+            ("mtu", Value::Number(self.mtu as f64)),
+            ("reconciliation_state", Value::String(self.reconciliation_state.clone())),
+            ("last_error", Value::String(self.last_error.clone())),
+        ])
+    }
+}
+
+/// Render an ifupdown `/etc/network/interfaces.d/aegis-<iface>.cfg` stanza.
+pub fn render_ifupdown_iface(cfg: &InterfaceConfig, routes: &[StaticRoute]) -> Result<String, String> {
+    validate_interface_name(&cfg.name).map_err(|e| format!("{e:?}"))?;
+    let mut out = format!("# Managed by AEGIS ({})\n", cfg.role);
+    if !cfg.enabled {
+        out.push_str(&format!("# interface {} disabled by administrator\n", cfg.name));
+        return Ok(out);
+    }
+    out.push_str(&format!("auto {}\n", cfg.name));
+    match cfg.ipv4_mode.as_str() {
+        "static" => {
+            let primary = cfg.ipv4_addresses.first().ok_or("missing primary IPv4 address")?;
+            out.push_str(&format!("iface {} inet static\n", cfg.name));
+            out.push_str(&format!("    address {primary}\n"));
+            out.push_str(&format!("    mtu {}\n", cfg.mtu));
+            if !cfg.ipv4_gateway.is_empty() {
+                out.push_str(&format!("    gateway {}\n", cfg.ipv4_gateway));
+            }
+            if !cfg.ipv4_dns.is_empty() {
+                out.push_str(&format!("    dns-nameservers {}\n", cfg.ipv4_dns.join(" ")));
+            }
+            for extra in cfg.ipv4_addresses.iter().skip(1) {
+                out.push_str(&format!("    up /usr/sbin/ip addr add {extra} dev {} || true\n", cfg.name));
+            }
+        }
+        "dhcp" => {
+            out.push_str(&format!("iface {} inet dhcp\n", cfg.name));
+            out.push_str(&format!("    mtu {}\n", cfg.mtu));
+            out.push_str(&format!("    metric {}\n", cfg.ipv4_metric));
+        }
+        "pppoe" => {
+            out.push_str(&format!("iface {} inet manual\n", cfg.name));
+            out.push_str(&format!("    mtu {}\n", cfg.mtu));
+        }
+        _ => {
+            out.push_str(&format!("iface {} inet manual\n", cfg.name));
+            out.push_str(&format!("    mtu {}\n", cfg.mtu));
+            out.push_str(&format!("    up /usr/sbin/ip link set dev {} up\n", cfg.name));
+        }
+    }
+    match cfg.ipv6_mode.as_str() {
+        "static" => {
+            if let Some(primary6) = cfg.ipv6_addresses.first() {
+                out.push_str(&format!("\niface {} inet6 static\n", cfg.name));
+                out.push_str(&format!("    address {primary6}\n"));
+                if !cfg.ipv6_gateway.is_empty() {
+                    out.push_str(&format!("    gateway {}\n", cfg.ipv6_gateway));
+                }
+                for extra6 in cfg.ipv6_addresses.iter().skip(1) {
+                    out.push_str(&format!("    up /usr/sbin/ip -6 addr add {extra6} dev {} || true\n", cfg.name));
+                }
+            }
+        }
+        "dhcpv6" => out.push_str(&format!("\niface {} inet6 dhcp\n", cfg.name)),
+        "slaac" | "pd" => out.push_str(&format!("\niface {} inet6 auto\n", cfg.name)),
+        _ => {}
+    }
+    for rt in routes {
+        if rt.enabled && rt.interface.as_deref() == Some(cfg.name.as_str()) {
+            let ip_cmd = if rt.family == "ipv6" { "/usr/sbin/ip -6" } else { "/usr/sbin/ip" };
+            let via = if rt.gateway.is_empty() { String::new() } else { format!(" via {}", rt.gateway) };
+            out.push_str(&format!(
+                "    up {ip_cmd} route replace {}{} dev {} metric {} table {} || true\n",
+                rt.destination, via, cfg.name, rt.metric, rt.table
+            ));
+        }
+    }
+    Ok(out)
+}
+
+#[derive(Debug, Clone)]
+pub struct GatewayConfig {
+    pub id: String,
+    pub name: String,
+    pub interface: String,
+    pub family: String,
+    pub gateway_ip: String,
+    pub metric: u32,
+    pub priority: u32,
+    pub is_default: bool,
+    pub enabled: bool,
+    pub monitor_target: String,
+    pub monitor_mode: String,
+    pub interval_secs: u64,
+    pub loss_threshold_pct: f64,
+    pub latency_threshold_ms: f64,
+    pub fail_threshold: u32,
+    pub recover_threshold: u32,
+    pub description: String,
+    pub status: String,
+    pub latency_ms: Option<f64>,
+    pub packet_loss_pct: f64,
+    pub last_checked: u64,
+    pub history: Vec<Value>,
+}
+
+impl GatewayConfig {
+    pub fn from_json(v: &Value) -> Result<Self, String> {
+        let name = v.get_str("name").unwrap_or("").trim().to_string();
+        let interface = v.get_str("interface").unwrap_or("").trim().to_string();
+        let gateway_ip = v.get_str("gateway_ip").unwrap_or("").trim().to_string();
+        let family = v
+            .get_str("family")
+            .map(|s| s.trim().to_lowercase())
+            .filter(|s| s == "ipv4" || s == "ipv6")
+            .unwrap_or_else(|| if gateway_ip.contains(':') { "ipv6".into() } else { "ipv4".into() });
+        let id = v
+            .get_str("id")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("gw-{}-{}", interface, name.to_lowercase().replace(' ', "-")));
+        let monitor_target = v
+            .get_str("monitor_target")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&gateway_ip)
+            .to_string();
+        let monitor_mode = v
+            .get_str("monitor_mode")
+            .map(|s| s.trim().to_lowercase())
+            .filter(|s| matches!(s.as_str(), "icmp" | "tcp" | "http" | "disabled"))
+            .unwrap_or_else(|| "icmp".into());
+        let g = Self {
+            id,
+            name: if name.is_empty() { gateway_ip.clone() } else { name },
+            interface,
+            family,
+            gateway_ip,
+            metric: v.get_u64("metric").unwrap_or(100) as u32,
+            priority: v.get_u64("priority").unwrap_or(10) as u32,
+            is_default: v.get_bool("is_default").unwrap_or(false),
+            enabled: v.get_bool("enabled").unwrap_or(true),
+            monitor_target,
+            monitor_mode,
+            interval_secs: v.get_u64("interval_secs").unwrap_or(10).max(2),
+            loss_threshold_pct: v.get("loss_threshold_pct").and_then(|x| x.as_f64()).unwrap_or(20.0),
+            latency_threshold_ms: v.get("latency_threshold_ms").and_then(|x| x.as_f64()).unwrap_or(250.0),
+            fail_threshold: v.get_u64("fail_threshold").unwrap_or(3).max(1) as u32,
+            recover_threshold: v.get_u64("recover_threshold").unwrap_or(2).max(1) as u32,
+            description: v.get_str("description").unwrap_or("").trim().to_string(),
+            status: v.get_str("status").unwrap_or("Unknown").to_string(),
+            latency_ms: v.get("latency_ms").and_then(|x| x.as_f64()),
+            packet_loss_pct: v.get("packet_loss_pct").and_then(|x| x.as_f64()).unwrap_or(0.0),
+            last_checked: v.get_u64("last_checked").unwrap_or(0),
+            history: v
+                .get("history")
+                .and_then(|x| x.as_array())
+                .map(|a| a.to_vec())
+                .unwrap_or_default(),
+        };
+        g.validate()?;
+        Ok(g)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        validate_interface_name(&self.interface).map_err(|e| format!("{e:?}"))?;
+        let ip: IpAddr = self
+            .gateway_ip
+            .parse()
+            .map_err(|_| "invalid gateway IP address".to_string())?;
+        if self.family == "ipv4" && !ip.is_ipv4() {
+            return Err("IPv4 gateway must be an IPv4 address".into());
+        }
+        if self.family == "ipv6" && !ip.is_ipv6() {
+            return Err("IPv6 gateway must be an IPv6 address".into());
+        }
+        if self.monitor_target.is_empty()
+            || self.monitor_target.chars().any(|c| c.is_whitespace() || ";|&$`".contains(c))
+        {
+            return Err("invalid monitor_target".into());
+        }
+        Ok(())
+    }
+
+    pub fn to_json(&self) -> Value {
+        obj(vec![
+            ("id", Value::String(self.id.clone())),
+            ("name", Value::String(self.name.clone())),
+            ("interface", Value::String(self.interface.clone())),
+            ("family", Value::String(self.family.clone())),
+            ("gateway_ip", Value::String(self.gateway_ip.clone())),
+            ("metric", Value::Number(self.metric as f64)),
+            ("priority", Value::Number(self.priority as f64)),
+            ("is_default", Value::Bool(self.is_default)),
+            ("enabled", Value::Bool(self.enabled)),
+            ("monitor_target", Value::String(self.monitor_target.clone())),
+            ("monitor_mode", Value::String(self.monitor_mode.clone())),
+            ("interval_secs", Value::Number(self.interval_secs as f64)),
+            ("loss_threshold_pct", Value::Number(self.loss_threshold_pct)),
+            ("latency_threshold_ms", Value::Number(self.latency_threshold_ms)),
+            ("fail_threshold", Value::Number(self.fail_threshold as f64)),
+            ("recover_threshold", Value::Number(self.recover_threshold as f64)),
+            ("description", Value::String(self.description.clone())),
+            ("status", Value::String(if self.enabled { self.status.clone() } else { "Disabled".into() })),
+            ("latency_ms", self.latency_ms.map(Value::Number).unwrap_or(Value::Null)),
+            ("packet_loss_pct", Value::Number(self.packet_loss_pct)),
+            ("last_checked", Value::Number(self.last_checked as f64)),
+            ("history", Value::Array(self.history.clone())),
+        ])
+    }
+}
+
+/// Probe a gateway using the configured monitoring mode (TCP/HTTP/ICMP/Disabled).
+pub fn probe_gateway(gw: &mut GatewayConfig) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    gw.last_checked = now;
+    if !gw.enabled {
+        gw.status = "Disabled".into();
+        gw.latency_ms = None;
+        gw.packet_loss_pct = 0.0;
+        return;
+    }
+    if gw.monitor_mode == "disabled" {
+        gw.status = "Unknown".into();
+        gw.latency_ms = None;
+        gw.packet_loss_pct = 0.0;
+        return;
+    }
+    let (ok, lat, loss) = match gw.monitor_mode.as_str() {
+        "tcp" | "http" => {
+            let target = if gw.monitor_target.contains(':') {
+                gw.monitor_target.clone()
+            } else if gw.monitor_mode == "http" {
+                format!("{}:80", gw.monitor_target)
+            } else {
+                format!("{}:443", gw.monitor_target)
+            };
+            let t0 = std::time::Instant::now();
+            match target.parse::<std::net::SocketAddr>() {
+                Ok(sa) => match std::net::TcpStream::connect_timeout(&sa, std::time::Duration::from_millis(1200)) {
+                    Ok(_) => (true, Some(t0.elapsed().as_secs_f64() * 1000.0), 0.0),
+                    Err(_) => (false, None, 100.0),
+                },
+                Err(_) => (false, None, 100.0),
+            }
+        }
+        _ => {
+            let ping_bin = if gw.family == "ipv6" { "ping6" } else { "ping" };
+            let out = Command::new(ping_bin)
+                .args(["-n", "-c", "2", "-W", "1", "-I", &gw.interface, &gw.monitor_target])
+                .output();
+            match out {
+                Ok(o) => {
+                    let s = String::from_utf8_lossy(&o.stdout);
+                    let loss = s
+                        .split(',')
+                        .find(|p| p.contains("packet loss"))
+                        .and_then(|p| p.split('%').next()?.split_whitespace().last()?.parse::<f64>().ok())
+                        .unwrap_or(if o.status.success() { 0.0 } else { 100.0 });
+                    let lat = s
+                        .lines()
+                        .find(|l| l.contains("rtt ") || l.contains("round-trip"))
+                        .and_then(|l| l.split('=').nth(1)?.split('/').nth(1)?.trim().parse::<f64>().ok());
+                    (o.status.success() && loss < 100.0, lat, loss)
+                }
+                Err(_) => (false, None, 100.0),
+            }
+        }
+    };
+    gw.latency_ms = lat;
+    gw.packet_loss_pct = loss;
+    gw.status = if !ok {
+        "Offline".into()
+    } else if loss >= gw.loss_threshold_pct || lat.unwrap_or(0.0) >= gw.latency_threshold_ms {
+        "Degraded".into()
+    } else {
+        "Online".into()
+    };
+    gw.history.push(obj(vec![
+        ("ts", Value::Number(now as f64)),
+        ("status", Value::String(gw.status.clone())),
+        ("latency_ms", lat.map(Value::Number).unwrap_or(Value::Null)),
+        ("loss_pct", Value::Number(loss)),
+    ]));
+    if gw.history.len() > 20 {
+        let drop_n = gw.history.len() - 20;
+        gw.history.drain(0..drop_n);
+    }
+}
+
+/// Observe live kernel routing table (`ip -j route` + `ip -j -6 route`).
+pub fn discover_kernel_routes() -> Vec<Value> {
+    let mut out = Vec::new();
+    for (family, args) in [("ipv4", vec!["-j", "route", "show", "table", "all"]), ("ipv6", vec!["-j", "-6", "route", "show", "table", "all"])] {
+        if let Ok(cmd) = Command::new("/usr/sbin/ip").args(&args).output() {
+            if cmd.status.success() {
+                if let Ok(Value::Array(items)) = json::parse(&String::from_utf8_lossy(&cmd.stdout)) {
+                    for it in items {
+                        out.push(obj(vec![
+                            ("family", Value::String(family.into())),
+                            ("destination", Value::String(it.get_str("dst").unwrap_or("default").into())),
+                            ("gateway", Value::String(it.get_str("gateway").unwrap_or("").into())),
+                            ("interface", Value::String(it.get_str("dev").unwrap_or("").into())),
+                            ("protocol", Value::String(it.get_str("protocol").unwrap_or("kernel").into())),
+                            ("scope", Value::String(it.get_str("scope").unwrap_or("global").into())),
+                            ("metric", Value::Number(it.get_u64("metric").unwrap_or(0) as f64)),
+                            ("table", Value::String(it.get_str("table").unwrap_or("main").into())),
+                        ]));
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone)]
@@ -396,5 +1028,59 @@ mod tests {
     fn rejects_injection_in_network_units() {
         assert!(render_networkd_unit("eth0\nExec=bad", true, None, None, &[], None, &[]).is_err());
         assert!(render_chrony_conf(&["time.example;id".into()], None).is_err());
+    }
+
+    #[test]
+    fn validates_interface_overlap_and_renders_ifupdown() {
+        let lan = InterfaceConfig::from_json(&obj(vec![
+            ("name", Value::String("eth1".into())),
+            ("role", Value::String("LAN".into())),
+            ("enabled", Value::Bool(true)),
+            ("ipv4_mode", Value::String("static".into())),
+            ("ipv4_addresses", Value::Array(vec![Value::String("192.168.50.1/24".into()), Value::String("192.168.51.1/24".into())])),
+            ("ipv4_dns", Value::Array(vec![Value::String("1.1.1.1".into())])),
+            ("mtu", Value::Number(1500.0)),
+        ])).unwrap();
+        assert!(lan.validate(&[]).is_ok());
+
+        let overlap = InterfaceConfig::from_json(&obj(vec![
+            ("name", Value::String("eth2".into())),
+            ("role", Value::String("DMZ".into())),
+            ("enabled", Value::Bool(true)),
+            ("ipv4_mode", Value::String("static".into())),
+            ("ipv4_addresses", Value::Array(vec![Value::String("192.168.50.10/24".into())])),
+        ])).unwrap();
+        assert!(overlap.validate(&[lan.clone()]).is_err());
+
+        let rt = StaticRoute::from_json(&obj(vec![
+            ("destination", Value::String("10.99.0.0/16".into())),
+            ("gateway", Value::String("192.168.50.254".into())),
+            ("interface", Value::String("eth1".into())),
+            ("metric", Value::Number(50.0)),
+        ])).unwrap();
+        let cfg = render_ifupdown_iface(&lan, &[rt]).unwrap();
+        assert!(cfg.contains("iface eth1 inet static"));
+        assert!(cfg.contains("address 192.168.50.1/24"));
+        assert!(cfg.contains("192.168.51.1/24"));
+        assert!(cfg.contains("10.99.0.0/16 via 192.168.50.254 dev eth1 metric 50"));
+    }
+
+    #[test]
+    fn validates_gateway_and_static_route_families() {
+        let gw_bad = GatewayConfig::from_json(&obj(vec![
+            ("name", Value::String("gw1".into())),
+            ("interface", Value::String("eth0".into())),
+            ("family", Value::String("ipv4".into())),
+            ("gateway_ip", Value::String("fe80::1".into())),
+        ]));
+        assert!(gw_bad.is_err());
+        let gw_ok = GatewayConfig::from_json(&obj(vec![
+            ("name", Value::String("gw1".into())),
+            ("interface", Value::String("eth0".into())),
+            ("gateway_ip", Value::String("192.168.1.1".into())),
+            ("monitor_mode", Value::String("tcp".into())),
+            ("monitor_target", Value::String("1.1.1.1:443".into())),
+        ])).unwrap();
+        assert_eq!(gw_ok.family, "ipv4");
     }
 }
