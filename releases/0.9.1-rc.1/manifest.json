@@ -1,0 +1,140 @@
+{
+  "schema_version": 1,
+  "product": "aegis-firewall",
+  "version": "0.9.1-rc.1",
+  "channel": "rc",
+  "architecture": "amd64",
+  "protocol_version": "1.2",
+  "minimum_version": "0.6.0",
+  "published_at": 1798404047,
+  "expires_at": 1800996047,
+  "requires_reboot": false,
+  "key_id": "public-root-2026",
+  "revoked": false,
+  "release_notes": "AEGIS v0.8.0-rc.1: macOS-inspired dark theme, default-collapsed sidebar, Offline Help & FAQ, CSV formula-injection guard, AEGIS Threat Exchange public IP sanitizer, AST control-plane profile.",
+  "security_advisories": [],
+  "components": [
+    "aegis",
+    "aegis-agent",
+    "aegis-cluster",
+    "aegis-clusterd",
+    "aegis-connect",
+    "aegis-console",
+    "aegis-dns-bench",
+    "aegis-dns-proxy",
+    "aegis-fw-agent",
+    "aegis-nft-lab",
+    "aegis-pkg",
+    "aegis-protocol",
+    "aegis-update-server",
+    "aegis-updater",
+    "aglc"
+  ],
+  "artifacts": [
+    {
+      "name": "aegis",
+      "type": "bin",
+      "component": "aegis",
+      "sha256": "1c38a92fdd551d5529cfd90c9001df68fe2a3444820beba646be8dd4c2f6aede",
+      "size": 7005952
+    },
+    {
+      "name": "aegis-agent",
+      "type": "bin",
+      "component": "aegis-agent",
+      "sha256": "305009196e729ea75869ebfdaec460b725a50bc18b788ef3b87bb6d1a6e91eb0",
+      "size": 835544
+    },
+    {
+      "name": "aegis-cluster",
+      "type": "bin",
+      "component": "aegis-cluster",
+      "sha256": "3a5d4d7e5023da56e2e3301272041cd163b0dea11d0f0ccd854e9dc97351b4e6",
+      "size": 890160
+    },
+    {
+      "name": "aegis-clusterd",
+      "type": "bin",
+      "component": "aegis-clusterd",
+      "sha256": "f1dfa0e6245ace6d1ca1c2d0034bf99b8d7ebc7b3e13df069ccfeb69d0dce79e",
+      "size": 966192
+    },
+    {
+      "name": "aegis-connect",
+      "type": "bin",
+      "component": "aegis-connect",
+      "sha256": "7338e35b0c36dabb1bbc511d1f2c0726ceab398154b4e1d4b4cf59f5ecd181b3",
+      "size": 810480
+    },
+    {
+      "name": "aegis-console",
+      "type": "bin",
+      "component": "aegis-console",
+      "sha256": "f81e642cbd424f35bf0e222dc14d0b10e41b99f57e829c4d37bb260c4b322fc0",
+      "size": 935536
+    },
+    {
+      "name": "aegis-dns-bench",
+      "type": "bin",
+      "component": "aegis-dns-bench",
+      "sha256": "8383501a534da6253871b5e9420346664ab06bee0e61224cb760a2363dc7c71d",
+      "size": 713816
+    },
+    {
+      "name": "aegis-dns-proxy",
+      "type": "bin",
+      "component": "aegis-dns-proxy",
+      "sha256": "154e227f9f34b82357f5acf1c9807509bc7596303b39724656f06674accde635",
+      "size": 843312
+    },
+    {
+      "name": "aegis-fw-agent",
+      "type": "bin",
+      "component": "aegis-fw-agent",
+      "sha256": "4542485690a08d21b5ddf6b2850a2a5553a47ba1dd59bb5ce8fc4f5f73f3c2df",
+      "size": 1507136
+    },
+    {
+      "name": "aegis-nft-lab",
+      "type": "bin",
+      "component": "aegis-nft-lab",
+      "sha256": "d261e0db0d00dbff124c34ce262344a497baa2c3f55a6b21444d84c25bbc5de0",
+      "size": 857064
+    },
+    {
+      "name": "aegis-pkg",
+      "type": "bin",
+      "component": "aegis-pkg",
+      "sha256": "c1a98da647e98c48082367826271d79b56cd2eb3cffc430b5602a8a1193cc083",
+      "size": 880400
+    },
+    {
+      "name": "aegis-protocol",
+      "type": "bin",
+      "component": "aegis-protocol",
+      "sha256": "e8a7a73a89a17ec8f15d06ec10594e1f6ba2a27d637d3fccced1ca1f9de0584c",
+      "size": 830840
+    },
+    {
+      "name": "aegis-update-server",
+      "type": "bin",
+      "component": "aegis-update-server",
+      "sha256": "c9993af222b5e1488b04939e527dc166ff0dea0c896ec04a2e9b447ecd2fb83d",
+      "size": 809448
+    },
+    {
+      "name": "aegis-updater",
+      "type": "bin",
+      "component": "aegis-updater",
+      "sha256": "e52048318dc5d30ab226e5d847b143f27cbd8eba6dfdbff707f9488557a2b6d4",
+      "size": 1034640
+    },
+    {
+      "name": "aglc",
+      "type": "bin",
+      "component": "aglc",
+      "sha256": "3d8fe9f3e7be793ce7754d751ea1d92e23492466d97ef9f9d5b17a62b8a1a92c",
+      "size": 722064
+    }
+  ]
+}

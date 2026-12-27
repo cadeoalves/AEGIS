@@ -7,9 +7,9 @@ import subprocess
 import tarfile
 import time
 
-VER = "0.9.0-rc.3"
+VER = "0.9.1-rc.1"
 root = pathlib.Path("/opt/projects/aegis")
-bin_dir = root / "dist/bin-090-rc3"
+bin_dir = root / "dist/bin-091-rc1"
 agp_path = root / f"dist/AEGIS-{VER}-amd64.agp"
 repo_rel = root / f"dist/aegis-update-repository/releases/{VER}"
 art_dir = repo_rel / "artifacts"
@@ -41,12 +41,12 @@ agp_sha = hashlib.sha256(agp_path.read_bytes()).hexdigest()
 def sign_file(src_rel, sig_rel):
     subprocess.run([
         "openssl", "pkeyutl", "-sign",
-        "-inkey", "/tmp/aegis-public-signing-key/root.key",
+        "-inkey", "/opt/projects/.aegis-keys/public/root.key",
         "-rawin", "-in", str(root / src_rel), "-out", str(root / sig_rel),
     ], check=True)
     subprocess.run([
         "openssl", "pkeyutl", "-verify", "-pubin",
-        "-inkey", "/tmp/aegis-public-signing-key/root.pub",
+        "-inkey", "/opt/projects/.aegis-keys/public/root.pub",
         "-rawin", "-in", str(root / src_rel), "-sigfile", str(root / sig_rel),
     ], check=True)
 

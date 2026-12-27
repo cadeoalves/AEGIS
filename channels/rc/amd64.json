@@ -1,14 +1,14 @@
 {
-  "version": "0.9.0-rc.3",
-  "latest_version": "0.9.0-rc.3",
+  "version": "0.9.1-rc.1",
+  "latest_version": "0.9.1-rc.1",
   "channel": "rc",
   "architecture": "amd64",
-  "published_at": 1798402174,
-  "expires_at": 1800994174,
-  "commit": "e3cc379",
+  "published_at": 1798404061,
+  "expires_at": 1800996061,
+  "commit": "da17e4c",
   "minimum_version": "0.6.0",
   "requires_reboot": false,
-  "manifest_url": "/releases/0.9.0-rc.3/manifest.json",
-  "signature_url": "/releases/0.9.0-rc.3/manifest.sig",
-  "release_notes": "AEGIS 0.9.0-rc.3: Interactive TUI/Dialog Installer (6 locales, guided/manual storage, WAN/LAN/DHCP, Argon2id admin), Rescue & First-Boot console."
+  "manifest_url": "/releases/0.9.1-rc.1/manifest.json",
+  "signature_url": "/releases/0.9.1-rc.1/manifest.sig",
+  "release_notes": "AEGIS 0.9.1-rc.1 (Phase 22 Stabilization): Green GitHub Actions CI, hardened signing key custody, community/security/compatibility/privacy documentation, and verified AGP/ISO supply chain."
 }
