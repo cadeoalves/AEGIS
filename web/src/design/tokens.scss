@@ -1,0 +1,169 @@
+/* ==========================================================================
+   AEGIS Design System — Official InManager (inmg.com.br) & Condiva Tokens
+   Sources inspected:
+     - /opt/projects/InManager/assets/css/site.css
+     - /opt/projects/condominio/src/app/globals.css
+   Zero neon, zero purple/pink accents, zero glassmorphism, zero glow.
+   ========================================================================== */
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* Official InManager / Condiva Light Surfaces */
+  --im-page: #f8fafc;
+  --im-surface: #ffffff;
+  --im-surface-subtle: #f4f5f6;
+  --im-hover: #f1f5f9;
+  --im-border: #e2e8f0;
+  --im-border-strong: #cbd5e1;
+
+  /* High-Contrast Corporate Typography */
+  --im-ink-title: #0f172a;
+  --im-ink-heading: #1e293b;
+  --im-ink-body: #334155;
+  --im-ink-muted: #64748b;
+  --im-ink-faint: #94a3b8;
+
+  /* Official Brand Accents (Cyan & Steel Blue) */
+  --im-primary: #0891b2;
+  --im-primary-hover: #0e7490;
+  --im-primary-soft: #ecfeff;
+  --im-primary-border: #cffafe;
+  --im-secondary: #2563eb;
+  --im-secondary-soft: #eff6ff;
+  --im-secondary-border: #bfdbfe;
+
+  /* Functional Semantic States */
+  --im-success: #059669;
+  --im-success-soft: #ecfdf5;
+  --im-success-border: #a7f3d0;
+  --im-warning: #d97706;
+  --im-warning-soft: #fffbeb;
+  --im-warning-border: #fde68a;
+  --im-danger: #dc2626;
+  --im-danger-soft: #fef2f2;
+  --im-danger-border: #fecaca;
+  --im-info: #0284c7;
+  --im-info-soft: #f0f9ff;
+  --im-info-border: #bae6fd;
+
+  /* Corporate Sidebar (Light InManager Standard) */
+  --im-sidebar-bg: #ffffff;
+  --im-sidebar-border: #e2e8f0;
+  --im-sidebar-ink: #334155;
+  --im-sidebar-muted: #64748b;
+  --im-sidebar-hover: #f1f5f9;
+  --im-sidebar-active-bg: #ecfeff;
+  --im-sidebar-active-ink: #0e7490;
+
+  /* Subtle Enterprise Elevation & Crisp Radii */
+  --im-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --im-shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06);
+  --im-shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08);
+  --im-radius: 6px;
+  --im-radius-sm: 4px;
+  --im-sidebar-w: 248px;
+  --im-topbar-h: 52px;
+
+  /* Local System Typography Stack (Zero CDN) */
+  --im-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --im-font-display: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --im-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Legacy alias mapping so existing views inherit INMG tokens automatically */
+  --tblr-primary: var(--im-primary);
+  --tblr-primary-rgb: 8, 145, 178;
+  --tblr-body-bg: var(--im-page);
+  --tblr-body-color: var(--im-ink-body);
+  --tblr-border-color: var(--im-border);
+  --bg-canvas: var(--im-page);
+  --bg-surface: var(--im-surface);
+  --bg-subtle: var(--im-surface-subtle);
+  --bg-hover: var(--im-hover);
+  --bg-sidebar: var(--im-sidebar-bg);
+  --bg-sidebar-hover: var(--im-sidebar-hover);
+  --bg-sidebar-active: var(--im-sidebar-active-bg);
+  --text-primary: var(--im-ink-title);
+  --text-secondary: var(--im-ink-body);
+  --text-muted: var(--im-ink-muted);
+  --text-sidebar: var(--im-sidebar-ink);
+  --text-sidebar-muted: var(--im-sidebar-muted);
+  --border: var(--im-border);
+  --border-strong: var(--im-border-strong);
+  --accent: var(--im-primary);
+  --accent-hover: var(--im-primary-hover);
+  --accent-soft: var(--im-primary-soft);
+  --accent-border: var(--im-primary-border);
+  --ok: var(--im-success);
+  --ok-soft: var(--im-success-soft);
+  --ok-border: var(--im-success-border);
+  --warn: var(--im-warning);
+  --warn-soft: var(--im-warning-soft);
+  --warn-border: var(--im-warning-border);
+  --err: var(--im-danger);
+  --err-soft: var(--im-danger-soft);
+  --err-border: var(--im-danger-border);
+  --info: var(--im-secondary);
+  --info-soft: var(--im-secondary-soft);
+  --info-border: var(--im-secondary-border);
+  --shadow-sm: var(--im-shadow-xs);
+  --shadow-md: var(--im-shadow-sm);
+  --shadow-lg: var(--im-shadow-md);
+  --radius: var(--im-radius);
+  --radius-sm: var(--im-radius-sm);
+  --sidebar-w: var(--im-sidebar-w);
+  --topbar-h: var(--im-topbar-h);
+  --font-sans: var(--im-font-sans);
+  --font-mono: var(--im-font-mono);
+}
+
+/* Restrained Corporate Dark Mode (No neon, no gaming glow) */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --im-page: #0f172a;
+  --im-surface: #1e293b;
+  --im-surface-subtle: #162032;
+  --im-hover: #283548;
+  --im-border: #334155;
+  --im-border-strong: #475569;
+
+  --im-ink-title: #f8fafc;
+  --im-ink-heading: #f1f5f9;
+  --im-ink-body: #cbd5e1;
+  --im-ink-muted: #94a3b8;
+  --im-ink-faint: #64748b;
+
+  --im-primary: #06b6d4;
+  --im-primary-hover: #0891b2;
+  --im-primary-soft: rgba(6, 182, 212, 0.14);
+  --im-primary-border: rgba(6, 182, 212, 0.35);
+  --im-secondary: #3b82f6;
+  --im-secondary-soft: rgba(59, 130, 246, 0.14);
+  --im-secondary-border: rgba(59, 130, 246, 0.35);
+
+  --im-success: #10b981;
+  --im-success-soft: rgba(16, 185, 129, 0.14);
+  --im-success-border: rgba(16, 185, 129, 0.32);
+  --im-warning: #f59e0b;
+  --im-warning-soft: rgba(245, 158, 11, 0.14);
+  --im-warning-border: rgba(245, 158, 11, 0.32);
+  --im-danger: #ef4444;
+  --im-danger-soft: rgba(239, 68, 68, 0.14);
+  --im-danger-border: rgba(239, 68, 68, 0.32);
+  --im-info: #38bdf8;
+  --im-info-soft: rgba(56, 189, 248, 0.14);
+  --im-info-border: rgba(56, 189, 248, 0.32);
+
+  --im-sidebar-bg: #111827;
+  --im-sidebar-border: #1f2937;
+  --im-sidebar-ink: #cbd5e1;
+  --im-sidebar-muted: #64748b;
+  --im-sidebar-hover: #1e293b;
+  --im-sidebar-active-bg: rgba(6, 182, 212, 0.14);
+  --im-sidebar-active-ink: #22d3ee;
+
+  --im-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --im-shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.32);
+  --im-shadow-md: 0 6px 16px rgba(0, 0, 0, 0.42);
+}

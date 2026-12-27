@@ -1,0 +1,32 @@
+{
+  "en-US": {
+    "vw_cmdpalette.aria_label": "Command Palette",
+    "vw_cmdpalette.search_placeholder": "Search page, module, or feature…",
+    "vw_cmdpalette.empty": "No modules found."
+  },
+  "pt-BR": {
+    "vw_cmdpalette.aria_label": "Paleta de Comandos",
+    "vw_cmdpalette.search_placeholder": "Buscar página, módulo ou recurso…",
+    "vw_cmdpalette.empty": "Nenhum módulo encontrado."
+  },
+  "pt-PT": {
+    "vw_cmdpalette.aria_label": "Paleta de Comandos",
+    "vw_cmdpalette.search_placeholder": "Pesquisar página, módulo ou recurso…",
+    "vw_cmdpalette.empty": "Nenhum módulo encontrado."
+  },
+  "es-ES": {
+    "vw_cmdpalette.aria_label": "Paleta de comandos",
+    "vw_cmdpalette.search_placeholder": "Buscar página, módulo o recurso…",
+    "vw_cmdpalette.empty": "No se encontraron módulos."
+  },
+  "de-DE": {
+    "vw_cmdpalette.aria_label": "Befehlspalette",
+    "vw_cmdpalette.search_placeholder": "Seite, Modul oder Funktion suchen…",
+    "vw_cmdpalette.empty": "Keine Module gefunden."
+  },
+  "fr-FR": {
+    "vw_cmdpalette.aria_label": "Palette de commandes",
+    "vw_cmdpalette.search_placeholder": "Rechercher une page, un module ou une fonctionnalité…",
+    "vw_cmdpalette.empty": "Aucun module trouvé."
+  }
+}

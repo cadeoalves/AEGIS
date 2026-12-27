@@ -1,0 +1,10 @@
+[Unit]
+Description=AEGIS Transactional Platform Upgrade Worker (AGP/AUP)
+After=network-online.target
+
+[Service]
+Slice=aegis-background.slice
+Type=oneshot
+ExecStart=/usr/local/bin/aegis-updater install
+ProtectHome=true
+PrivateTmp=true

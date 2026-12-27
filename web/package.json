@@ -1,0 +1,26 @@
+{
+  "name": "aegis-web-ui",
+  "version": "0.9.0-rc.2",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "node scripts/check-i18n.mjs && vite build",
+    "typecheck": "vue-tsc --noEmit",
+    "i18n:check": "node scripts/check-i18n.mjs"
+  },
+  "dependencies": {
+    "@tabler/core": "^1.8.5",
+    "bootstrap-icons": "^1.13.2",
+    "echarts": "^6.1.0",
+    "pinia": "^4.1.1",
+    "vue": "^3.5.13",
+    "vue-router": "^4.6.5"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7",
+    "vue-tsc": "^2.2.0"
+  }
+}

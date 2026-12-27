@@ -1,0 +1,22 @@
+[Unit]
+Description=AEGIS Update Distribution Server (AGP v1.0)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aegis
+Group=aegis
+Environment=AEGIS_UPDATE_SERVER_BIND=127.0.0.1:8090
+Environment=AEGIS_UPDATE_REPO_DIR=/var/lib/aegis-update-repo
+ExecStart=/usr/local/bin/aegis-update-server
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadOnlyPaths=/var/lib/aegis-update-repo
+
+[Install]
+WantedBy=multi-user.target

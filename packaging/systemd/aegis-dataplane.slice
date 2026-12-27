@@ -1,0 +1,7 @@
+[Unit]
+Description=AEGIS Dataplane Slice (Priority packet forwarding & DNS critical path)
+
+[Slice]
+CPUWeight=200
+IOWeight=200
+MemoryLow=512M

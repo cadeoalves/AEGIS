@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AEGIS AI Firewall — Console Administrativo</title>
+<style>
+  /* AEGIS Enterprise Design System (INMG & Condiva Light-First tokens + Dark mode) */
+  :root, [data-theme="light"] {
+    --page: #f8f9fa; --surface: #ffffff; --surface-sub: #f4f6f8; --sidebar: #0f172a;
+    --sidebar-ink: #cbd5e1; --sidebar-muted: #64748b; --sidebar-hover: #1e293b; --sidebar-active: #0891b2;
+    --line: #e2e8f0; --line-strong: #cbd5e1;
+    --ink: #0f172a; --soft: #334155; --muted: #64748b;
+    --primary: #0891b2; --primary-hover: #0e7490; --primary-soft: #ecfeff; --primary-line: #cffafe;
+    --steel: #2563eb; --ok: #059669; --ok-soft: #ecfdf5; --warn: #d97706; --warn-soft: #fffbeb;
+    --danger: #dc2626; --danger-soft: #fef2f2;
+    --shadow-xs: 0 1px 2px rgba(15,23,42,.05); --shadow-sm: 0 1px 3px rgba(15,23,42,.07), 0 1px 2px rgba(15,23,42,.04);
+    --pre-bg: #f8fafc;
+  }
+  [data-theme="dark"] {
+    --page: #0b1018; --surface: #121a26; --surface-sub: #172130; --sidebar: #090d14;
+    --sidebar-ink: #cbd5e1; --sidebar-muted: #64748b; --sidebar-hover: #162032; --sidebar-active: #0891b2;
+    --line: #233247; --line-strong: #324663;
+    --ink: #e6edf7; --soft: #cbd5e1; --muted: #8fa3bf;
+    --primary: #06b6d4; --primary-hover: #22d3ee; --primary-soft: rgba(8,145,178,.16); --primary-line: rgba(6,182,212,.35);
+    --steel: #60a5fa; --ok: #10b981; --ok-soft: rgba(16,185,129,.14); --warn: #f59e0b; --warn-soft: rgba(245,158,11,.14);
+    --danger: #ef4444; --danger-soft: rgba(239,68,68,.14);
+    --shadow-xs: none; --shadow-sm: 0 1px 3px rgba(0,0,0,.35);
+    --pre-bg: #080c12;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--page); color: var(--ink); font-size: 13px; -webkit-font-smoothing: antialiased; }
+  .hidden { display: none !important; }
+
+  /* Auth screen */
+  .auth-backdrop { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #0f172a 0%, #11243a 55%, #0c3547 100%); padding: 20px; }
+  .auth-card { width: 100%; max-width: 410px; background: #fff; color: #0f172a; border-radius: 12px; padding: 30px; box-shadow: 0 24px 60px rgba(0,0,0,.35); }
+  .auth-brand { display: flex; align-items: center; gap: 11px; margin-bottom: 18px; }
+  .auth-brand h2 { margin: 0; font-size: 19px; letter-spacing: .04em; color: #0f172a; }
+  .auth-brand small { color: #0891b2; font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+  .auth-card input { background: #f8fafc; color: #0f172a; border: 1px solid #cbd5e1; }
+  .auth-foot { margin-top: 16px; font-size: 11px; color: #64748b; text-align: center; }
+
+  /* App Shell */
+  .shell { display: grid; grid-template-columns: 248px 1fr; min-height: 100vh; }
+  .shell.collapsed { grid-template-columns: 64px 1fr; }
+  aside { background: var(--sidebar); color: var(--sidebar-ink); display: flex; flex-direction: column; border-right: 1px solid rgba(255,255,255,.06); position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+  .sb-top { display: flex; align-items: center; justify-content: space-between; padding: 13px 14px; border-bottom: 1px solid rgba(255,255,255,.07); }
+  .sb-brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 15px; color: #fff; letter-spacing: .06em; }
+  .sb-ver { font-size: 10px; font-weight: 600; background: rgba(6,182,212,.2); color: #67e8f9; border: 1px solid rgba(6,182,212,.35); padding: 1px 6px; border-radius: 99px; }
+  .shell.collapsed .sb-text, .shell.collapsed .sb-ver, .shell.collapsed .nav-children, .shell.collapsed .nav-chevron { display: none !important; }
+  .sb-nav { padding: 8px 8px 16px; flex: 1; }
+  .nav-group-hdr { width: 100%; display: flex; align-items: center; justify-content: space-between; background: transparent; border: none; color: #94a3b8; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; padding: 8px 10px 4px; cursor: pointer; margin-top: 4px; }
+  .nav-group-hdr:hover { color: #e2e8f0; }
+  .nav-children { display: flex; flex-direction: column; gap: 1px; margin-bottom: 4px; }
+  .nav-children.closed { display: none; }
+  .nav-item { width: 100%; display: flex; align-items: center; justify-content: space-between; text-align: left; background: transparent; border: none; color: var(--sidebar-ink); padding: 6px 10px 6px 18px; border-radius: 6px; cursor: pointer; font-size: 12.5px; }
+  .nav-item:hover { background: var(--sidebar-hover); color: #fff; }
+  .nav-item.active { background: var(--sidebar-active); color: #fff; font-weight: 600; }
+  .nav-star { font-size: 11px; opacity: .45; padding: 0 2px; }
+  .nav-star:hover, .nav-star.fav { opacity: 1; color: #facc15; }
+  .sb-foot { padding: 10px 12px; border-top: 1px solid rgba(255,255,255,.07); font-size: 11.5px; color: #94a3b8; }
+
+  /* Right pane */
+  .main-col { display: flex; flex-direction: column; min-width: 0; }
+  header.topbar { height: 50px; background: var(--surface); border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 18px; position: sticky; top: 0; z-index: 20; box-shadow: var(--shadow-xs); }
+  .tb-left, .tb-right { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .icon-btn { background: var(--surface-sub); border: 1px solid var(--line); color: var(--soft); border-radius: 6px; padding: 5px 9px; cursor: pointer; font-size: 12px; display: inline-flex; align-items: center; gap: 5px; }
+  .icon-btn:hover { border-color: var(--primary); color: var(--primary); }
+  .breadcrumbs { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .breadcrumbs b { color: var(--ink); font-weight: 600; }
+  .search-box { width: 220px; background: var(--surface-sub); border: 1px solid var(--line); color: var(--ink); border-radius: 6px; padding: 5px 10px; font-size: 12px; }
+  .search-box:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft); }
+  .subbar { background: var(--surface); border-bottom: 1px solid var(--line); padding: 6px 18px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; color: var(--muted); }
+  .chip { background: var(--surface-sub); border: 1px solid var(--line); color: var(--soft); border-radius: 99px; padding: 2px 9px; cursor: pointer; font-size: 11px; }
+  .chip:hover { border-color: var(--primary); color: var(--primary); }
+  .chip.pending { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); font-weight: 600; }
+
+  main { padding: 18px 20px; flex: 1; max-width: 1680px; width: 100%; }
+  .page-hdr { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 10px; flex-wrap: wrap; }
+  .page-hdr h1 { margin: 0; font-size: 18px; font-weight: 700; color: var(--ink); }
+  .page-hdr .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; box-shadow: var(--shadow-sm); }
+  .kpi-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .kpi-val { font-size: 21px; font-weight: 700; color: var(--ink); margin-top: 4px; }
+  .kpi-sub { font-size: 11px; color: var(--muted); margin-top: 3px; }
+  .two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 14px; }
+  h3 { margin: 0 0 10px; font-size: 13.5px; font-weight: 600; color: var(--ink); display: flex; align-items: center; justify-content: space-between; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th { text-align: left; padding: 7px 9px; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line-strong); background: var(--surface-sub); font-size: 11px; text-transform: uppercase; letter-spacing: .03em; }
+  td { padding: 7px 9px; border-bottom: 1px solid var(--line); color: var(--soft); }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: var(--surface-sub); }
+  .badge { display: inline-block; font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 99px; border: 1px solid transparent; }
+  .badge.ok { background: var(--ok-soft); color: var(--ok); border-color: rgba(5,150,105,.25); }
+  .badge.warn { background: var(--warn-soft); color: var(--warn); border-color: rgba(217,119,6,.25); }
+  .badge.err { background: var(--danger-soft); color: var(--danger); border-color: rgba(220,38,38,.25); }
+  .badge.info { background: var(--primary-soft); color: var(--primary); border-color: var(--primary-line); }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; }
+  .dot.ok { background: var(--ok); } .dot.err { background: var(--danger); } .dot.warn { background: var(--warn); }
+
+  input, select, textarea { width: 100%; padding: 6px 9px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); font-size: 12.5px; }
+  textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; min-height: 110px; }
+  label.lbl { display: block; font-size: 11px; font-weight: 600; color: var(--muted); margin-bottom: 3px; text-transform: uppercase; letter-spacing: .03em; }
+  .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 10px; margin-bottom: 10px; }
+  button.btn { border-radius: 6px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer; border: 1px solid transparent; display: inline-flex; align-items: center; gap: 5px; }
+  button.btn-primary { background: var(--primary); color: #fff; }
+  button.btn-primary:hover { background: var(--primary-hover); }
+  button.btn-sec { background: var(--surface-sub); color: var(--soft); border-color: var(--line-strong); }
+  button.btn-sec:hover { border-color: var(--primary); color: var(--primary); }
+  button.btn-danger { background: var(--danger); color: #fff; }
+  pre { background: var(--pre-bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; font-size: 11.5px; overflow: auto; max-height: 420px; margin: 0; color: var(--soft); white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+  .toast { padding: 9px 12px; border-radius: 6px; font-size: 12.5px; margin-bottom: 12px; border: 1px solid; }
+  .toast.ok { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+  .toast.err { background: var(--danger-soft); border-color: var(--danger); color: var(--danger); }
+
+  /* Detail Drawer */
+  .drawer { position: fixed; top: 50px; right: 0; bottom: 0; width: 420px; max-width: 95vw; background: var(--surface); border-left: 1px solid var(--line-strong); box-shadow: -8px 0 28px rgba(15,23,42,.15); padding: 16px; overflow-y: auto; z-index: 40; }
+  .drawer h3 { border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 12px; }
+  @media (max-width: 900px) { .shell { grid-template-columns: 1fr; } aside { position: static; height: auto; } .search-box { width: 140px; } }
+</style>
+</head>
+<body>
+
+<div id="auth-view" class="auth-backdrop">
+  <div class="auth-card">
+    <div class="auth-brand">
+      <svg width="38" height="38" viewBox="0 0 120 120"><rect width="120" height="120" rx="22" fill="#0f172a"/><path d="M60 16 L98 31 L98 62 C98 83 81 97 60 105 C39 97 22 83 22 62 L22 31 Z" fill="#132136" stroke="#0891b2" stroke-width="6"/><path d="M60 34 L77 77 L68 77 L64 66 L56 66 L52 77 L43 77 Z M60 47 L57 58 L63 58 Z" fill="#06b6d4"/></svg>
+      <div><h2>AEGIS AI Firewall</h2><small>On-Premises Enterprise · v0.4.0-beta.3</small></div>
+    </div>
+    <p id="auth-subtitle" style="font-size:12.5px;color:#475569;margin:0 0 14px">Verificando estado do appliance…</p>
+    <div id="auth-msg"></div>
+    <div style="margin-bottom:10px"><label class="lbl" style="color:#475569">Usuário</label><input id="auth-user" value="admin" autocomplete="username"></div>
+    <div style="margin-bottom:16px"><label class="lbl" style="color:#475569">Senha (mín. 10 caracteres)</label><input id="auth-pass" type="password" autocomplete="current-password"></div>
+    <button id="auth-btn" class="btn btn-primary" style="width:100%;justify-content:center;padding:9px">Entrar no Console</button>
+    <div class="auth-foot">TLS 1.3 · Argon2id · Zero Tracking · 100% On-Premises</div>
+  </div>
+</div>
+
+<div id="app-view" class="shell hidden">
+  <aside id="sidebar">
+    <div class="sb-top">
+      <div class="sb-brand">
+        <svg width="24" height="24" viewBox="0 0 120 120"><path d="M60 12 L100 28 L100 62 C100 84 82 99 60 108 C38 99 20 84 20 62 L20 28 Z" fill="#0891b2" stroke="#67e8f9" stroke-width="5"/><path d="M60 32 L76 76 L67 76 L63 65 L57 65 L53 76 L44 76 Z" fill="#fff"/></svg>
+        <span class="sb-text">AEGIS</span>
+        <span class="sb-ver">v0.4.0-b3</span>
+      </div>
+      <button id="sb-toggle" class="icon-btn" style="background:transparent;border-color:rgba(255,255,255,.15);color:#cbd5e1;padding:2px 6px" title="Recolher menu">☰</button>
+    </div>
+    <nav id="sb-nav" class="sb-nav"></nav>
+    <div class="sb-foot sb-text">
+      <div id="whoami" style="color:#e2e8f0;font-weight:600"></div>
+      <div style="font-size:10.5px;margin-top:2px">On-Premises First · AGP v1.2</div>
+      <button id="logout-btn" class="btn btn-sec" style="width:100%;justify-content:center;margin-top:8px;background:#1e293b;color:#e2e8f0;border-color:#334155">Sair</button>
+    </div>
+  </aside>
+
+  <div class="main-col">
+    <header class="topbar">
+      <div class="tb-left">
+        <div id="breadcrumbs" class="breadcrumbs">Lobby / <b>Dashboard</b></div>
+      </div>
+      <div class="tb-right">
+        <input id="global-search" class="search-box" placeholder="Pesquisar menu, IP, regra…">
+        <span id="pending-badge" class="chip pending hidden">0 pendente(s)</span>
+        <button id="apply-top-btn" class="btn btn-primary hidden" style="padding:4px 10px">Apply Changes</button>
+        <button id="theme-btn" class="icon-btn" title="Alternar tema claro/escuro">◐ Tema</button>
+      </div>
+    </header>
+    <div class="subbar">
+      <span>Favoritos:</span><span id="fav-bar"></span>
+      <span style="margin-left:auto">Recentes:</span><span id="recent-bar"></span>
+    </div>
+    <main>
+      <div id="global-msg"></div>
+      <div id="content-area"></div>
+    </main>
+  </div>
+</div>
+
+<div id="detail-drawer" class="drawer hidden">
+  <h3><span id="drawer-title">Detalhes</span><button class="icon-btn" onclick="$('detail-drawer').classList.add('hidden')">✕</button></h3>
+  <pre id="drawer-body"></pre>
+</div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+let csrfToken = '';
+let pendingChanges = 0;
+let favorites = JSON.parse(localStorage.getItem('aegis_favs') || '["dashboard","firewall","dns","updates"]');
+let recents = JSON.parse(localStorage.getItem('aegis_recents') || '["dashboard"]');
+let activeId = 'dashboard';
+let currentTheme = localStorage.getItem('aegis_theme') || 'light';
+document.documentElement.setAttribute('data-theme', currentTheme);
+
+const MENU = [
+  { group: 'Lobby', items: [
+    { id: 'dashboard', label: 'Dashboard', maturity: 'E2E_VALIDATED' },
+    { id: 'sysinfo', label: 'System Information', maturity: 'E2E_VALIDATED' },
+  ]},
+  { group: 'System', items: [
+    { id: 'users', label: 'Users & Permissions', maturity: 'E2E_VALIDATED' },
+    { id: 'certificates', label: 'Certificates & Trust', maturity: 'E2E_VALIDATED' },
+    { id: 'backup', label: 'Backup & History', maturity: 'INTEGRATION_TESTED' },
+    { id: 'updates', label: 'Updates (AGP)', maturity: 'E2E_VALIDATED' },
+    { id: 'protocols', label: 'Protocols (AGL/AGP)', maturity: 'INTEGRATION_TESTED' },
+    { id: 'quantum', label: 'Quantum-Ready', maturity: 'INTEGRATION_TESTED' },
+    { id: 'ha', label: 'High Availability', maturity: 'INTEGRATION_TESTED' },
+  ]},
+  { group: 'Interfaces', items: [
+    { id: 'interfaces', label: 'Overview & Assignments', maturity: 'OS_INTEGRATED' },
+    { id: 'zones', label: 'Zones & Objects', maturity: 'BACKEND_IMPLEMENTED' },
+    { id: 'ipam', label: 'IPAM & Topology', maturity: 'BACKEND_IMPLEMENTED' },
+  ]},
+  { group: 'Firewall', items: [
+    { id: 'firewall', label: 'Rules & Rollback', maturity: 'INTEGRATION_TESTED' },
+    { id: 'nat', label: 'NAT & Port Forward', maturity: 'BACKEND_IMPLEMENTED' },
+    { id: 'qos', label: 'Traffic Shaping (QoS)', maturity: 'OS_INTEGRATED' },
+    { id: 'agl', label: 'AGL Studio', maturity: 'INTEGRATION_TESTED' },
+  ]},
+  { group: 'Services', items: [
+    { id: 'dhcp', label: 'DHCPv4 / DHCPv6', maturity: 'BACKEND_IMPLEMENTED' },
+    { id: 'dns', label: 'DNS Intelligence', maturity: 'INTEGRATION_TESTED' },
+    { id: 'ids', label: 'IDS/IPS (Suricata)', maturity: 'BACKEND_IMPLEMENTED' },
+    { id: 'nac', label: 'Captive Portal & NAC', maturity: 'CONFIGURATION_ONLY' },
+  ]},
+  { group: 'VPN', items: [
+    { id: 'vpn', label: 'WireGuard / IPsec', maturity: 'BACKEND_IMPLEMENTED' },
+  ]},
+  { group: 'Routing', items: [
+    { id: 'routing', label: 'Static Routes', maturity: 'BACKEND_IMPLEMENTED' },
+    { id: 'sdwan', label: 'Multi-WAN & SD-WAN', maturity: 'BACKEND_IMPLEMENTED' },
+  ]},
+  { group: 'Security', items: [
+    { id: 'hyperlayer', label: 'HyperLayer L1–L10', maturity: 'INTEGRATION_TESTED' },
+    { id: 'soc', label: 'Security Score & SOC', maturity: 'BACKEND_IMPLEMENTED' },
+    { id: 'threatintel', label: 'Threat Intelligence', maturity: 'BACKEND_IMPLEMENTED' },
+    { id: 'cloudflare', label: 'Cloudflare (Opcional)', maturity: 'CONFIGURATION_ONLY' },
+  ]},
+  { group: 'Reporting', items: [
+    { id: 'telemetry', label: 'Telemetry & Charts', maturity: 'OS_INTEGRATED' },
+    { id: 'reports', label: 'Reports (PDF Engine)', maturity: 'INTEGRATION_TESTED' },
+    { id: 'audit', label: 'Logs & Audit Trail', maturity: 'E2E_VALIDATED' },
+    { id: 'cmdcenter', label: 'Command Center', maturity: 'OS_INTEGRATED' },
+    { id: 'diagnostics', label: 'Diagnostics', maturity: 'OS_INTEGRATED' },
+  ]},
+  { group: 'AEGIS Intelligence', items: [
+    { id: 'ai', label: 'Providers & Assistant', maturity: 'INTEGRATION_TESTED' },
+  ]},
+  { group: 'Integrations', items: [
+    { id: 'connect', label: 'AEGIS Connect (32)', maturity: 'INTEGRATION_TESTED' },
+    { id: 'monitoring', label: 'Zabbix / Prometheus', maturity: 'BACKEND_IMPLEMENTED' },
+    { id: 'migration', label: 'Migration Analyzer', maturity: 'BACKEND_IMPLEMENTED' },
+  ]},
+];
+
+function findItem(id) {
+  for (const g of MENU) { for (const it of g.items) { if (it.id === id) return { group: g.group, ...it }; } }
+  return { group: 'Lobby', id: 'dashboard', label: 'Dashboard', maturity: 'E2E_VALIDATED' };
+}
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function badgeClass(m) {
+  if (m === 'E2E_VALIDATED' || m === 'INTEGRATION_TESTED') return 'ok';
+  if (m === 'OS_INTEGRATED') return 'info';
+  if (m === 'BACKEND_IMPLEMENTED') return 'warn';
+  return 'err';
+}
+function showMsg(el, text, ok = true) {
+  el.innerHTML = `<div class="toast ${ok ? 'ok' : 'err'}">${esc(text)}</div>`;
+  if (ok) setTimeout(() => { if (el.textContent.includes(text)) el.innerHTML = ''; }, 5000);
+}
+function setPending(n) {
+  pendingChanges = n;
+  $('pending-badge').classList.toggle('hidden', n === 0);
+  $('apply-top-btn').classList.toggle('hidden', n === 0);
+  $('pending-badge').textContent = `${n} alteração(ões) pendente(s)`;
+}
+function openDrawer(title, data) {
+  $('drawer-title').textContent = title;
+  $('drawer-body').textContent = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
+  $('detail-drawer').classList.remove('hidden');
+}
+
+async function api(path, method = 'GET', body = null) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (method !== 'GET' && csrfToken) headers['X-CSRF-Token'] = csrfToken;
+  const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : null, credentials: 'same-origin' });
+  const text = await res.text();
+  let data; try { data = JSON.parse(text); } catch { data = { raw: text }; }
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+function renderSidebar(filter = '') {
+  const q = filter.trim().toLowerCase();
+  const nav = $('sb-nav');
+  nav.innerHTML = MENU.map(g => {
+    const items = g.items.filter(it => !q || it.label.toLowerCase().includes(q) || g.group.toLowerCase().includes(q));
+    if (!items.length) return '';
+    return `<button class="nav-group-hdr" data-grp="${esc(g.group)}"><span class="sb-text">${esc(g.group)}</span><span class="nav-chevron">▾</span></button>
+      <div class="nav-children" id="grp-${esc(g.group)}">${items.map(it => {
+        const isFav = favorites.includes(it.id);
+        return `<button class="nav-item ${it.id === activeId ? 'active' : ''}" data-page="${it.id}">
+          <span class="sb-text">${esc(it.label)}</span>
+          <span class="nav-star sb-text ${isFav ? 'fav' : ''}" data-fav="${it.id}" title="Favorito">★</span>
+        </button>`;
+      }).join('')}</div>`;
+  }).join('');
+  nav.querySelectorAll('.nav-group-hdr').forEach(b => b.onclick = () => {
+    const el = $('grp-' + b.dataset.grp);
+    if (el) el.classList.toggle('closed');
+  });
+  nav.querySelectorAll('.nav-item').forEach(b => b.onclick = e => {
+    if (e.target.dataset.fav) {
+      e.stopPropagation();
+      const id = e.target.dataset.fav;
+      favorites = favorites.includes(id) ? favorites.filter(x => x !== id) : [...favorites, id].slice(-6);
+      localStorage.setItem('aegis_favs', JSON.stringify(favorites));
+      renderBars(); renderSidebar($('global-search').value);
+      return;
+    }
+    navigate(b.dataset.page);
+  });
+}
+
+function renderBars() {
+  $('fav-bar').innerHTML = favorites.map(id => `<button class="chip" onclick="navigate('${id}')">${esc(findItem(id).label)}</button>`).join(' ');
+  $('recent-bar').innerHTML = recents.slice(0, 4).map(id => `<button class="chip" onclick="navigate('${id}')">${esc(findItem(id).label)}</button>`).join(' ');
+}
+
+window.navigate = async function(id) {
+  activeId = id;
+  recents = [id, ...recents.filter(x => x !== id)].slice(0, 6);
+  localStorage.setItem('aegis_recents', JSON.stringify(recents));
+  const meta = findItem(id);
+  $('breadcrumbs').innerHTML = `${esc(meta.group)} / <b>${esc(meta.label)}</b> <span class="badge ${badgeClass(meta.maturity)}" style="margin-left:6px">${meta.maturity}</span>`;
+  renderSidebar($('global-search').value);
+  renderBars();
+  const area = $('content-area');
+  area.innerHTML = `<div class="page-hdr"><div><h1>${esc(meta.label)}</h1><div class="sub">${esc(meta.group)} · Classificação honesta: <b>${meta.maturity}</b></div></div><div><button class="btn btn-sec" onclick="navigate('${id}')">↻ Atualizar</button></div></div><div class="card">Carregando dados reais do appliance…</div>`;
+  try {
+    await renderPage(id, area, meta);
+  } catch (e) {
+    area.innerHTML = `<div class="toast err">Falha ao carregar ${esc(meta.label)}: ${esc(e.message)}</div>`;
+  }
+};
+
+function hdr(meta, extraBtns = '') {
+  return `<div class="page-hdr"><div><h1>${esc(meta.label)}</h1><div class="sub">${esc(meta.group)} · Maturidade: <span class="badge ${badgeClass(meta.maturity)}">${meta.maturity}</span></div></div><div style="display:flex;gap:8px;flex-wrap:wrap">${extraBtns}<button class="btn btn-sec" onclick="navigate('${meta.id}')">↻ Atualizar</button></div></div>`;
+}
+
+async function renderPage(id, area, meta) {
+  if (id === 'dashboard' || id === 'sysinfo') {
+    const [sys, fw, soc] = await Promise.all([api('/api/v1/system/status'), api('/api/v1/firewall'), api('/api/v1/soc')]);
+    const svcs = sys.services || {};
+    const svcRows = Object.entries(svcs).map(([k,v]) => `<tr><td>${esc(k)}</td><td><span class="dot ${v==='active'?'ok':'err'}"></span>${esc(v)}</td></tr>`).join('') || '<tr><td colspan="2">Sem dados</td></tr>';
+    area.innerHTML = hdr(meta, `<button class="btn btn-sec" onclick='openDrawer("System JSON", ${JSON.stringify(sys).replace(/'/g,"&#39;")})'>Inspecionar JSON</button>`) +
+      `<div class="kpi-grid">
+        <div class="card"><div class="kpi-label">Versão</div><div class="kpi-val">${esc(sys.version || '0.4.0-beta.2')}</div><div class="kpi-sub">On-Premises First</div></div>
+        <div class="card"><div class="kpi-label">Security Score</div><div class="kpi-val">${soc.security_score.score}/${soc.security_score.max_score}</div><div class="kpi-sub">Checks determinísticos</div></div>
+        <div class="card"><div class="kpi-label">AGP / Quorum</div><div class="kpi-val">v${esc(soc.agp_version)}</div><div class="kpi-sub">${soc.cluster_quorum_ok ? 'Quorum OK' : 'Degradado'}</div></div>
+        <div class="card"><div class="kpi-label">Regras Firewall</div><div class="kpi-val">${(fw.policy?.rules || []).length}</div><div class="kpi-sub">${fw.pending_confirm ? 'Confirmação pendente!' : 'Commit estável'}</div></div>
+        <div class="card"><div class="kpi-label">CPU / Memória</div><div class="kpi-val">${esc(sys.memory_used_pct ?? '—')}%</div><div class="kpi-sub">Uptime: ${esc(sys.uptime_secs ?? 0)}s</div></div>
+      </div>
+      <div class="two-col">
+        <div class="card"><h3>Serviços do Sistema</h3><table><thead><tr><th>Serviço</th><th>Estado</th></tr></thead><tbody>${svcRows}</tbody></table></div>
+        <div class="card"><h3>Verificações SOC (Determinísticas)</h3><table><thead><tr><th>Verificação</th><th>Peso</th><th>Status</th></tr></thead><tbody>${soc.security_score.checks.map(c => `<tr><td>${esc(c.label)}</td><td>${c.weight}</td><td><span class="badge ${c.passed?'ok':'warn'}">${c.passed?'PASS':'PENDENTE'}</span></td></tr>`).join('')}</tbody></table></div>
+      </div>`;
+    setPending(fw.pending_confirm ? 1 : 0);
+  } else if (id === 'interfaces') {
+    const d = await api('/api/v1/interfaces');
+    area.innerHTML = hdr(meta) + `<div class="card"><table><thead><tr><th>Interface</th><th>Estado</th><th>Endereços</th><th>MTU</th></tr></thead><tbody>${(d.interfaces||[]).map(i=>`<tr><td><b>${esc(i.name)}</b></td><td><span class="badge ${i.state==='up'?'ok':'warn'}">${esc(i.state)}</span></td><td>${esc((i.addrs||[]).join(', '))}</td><td>${esc(i.mtu||'—')}</td></tr>`).join('')}</tbody></table></div>`;
+  } else if (id === 'firewall') {
+    const fw = await api('/api/v1/firewall');
+    const rules = fw.policy?.rules || [];
+    area.innerHTML = hdr(meta, `<button class="btn btn-sec" id="fw-prev">Preview Diff</button><button class="btn btn-primary" id="fw-app">Apply (30s rollback)</button><button class="btn btn-danger" id="fw-rb">Rollback</button>`) +
+      `<div class="card"><h3>Adicionar Regra</h3><div class="form-grid">
+        <div><label class="lbl">ID</label><input id="fw-id" placeholder="allow-lan-https"></div>
+        <div><label class="lbl">Ação</label><select id="fw-act"><option value="accept">accept</option><option value="drop">drop</option><option value="reject">reject</option></select></div>
+        <div><label class="lbl">Protocolo</label><select id="fw-pro"><option value="tcp">tcp</option><option value="udp">udp</option><option value="icmp">icmp</option></select></div>
+        <div><label class="lbl">Interface</label><input id="fw-if" value="ens19"></div>
+        <div><label class="lbl">Porta</label><input id="fw-pt" placeholder="443"></div>
+      </div><button class="btn btn-primary" id="fw-add">+ Adicionar Regra</button></div>
+      <div class="card"><h3>Regras Ativas (${rules.length})</h3><table><thead><tr><th>ID</th><th>Ação</th><th>Proto</th><th>Iface</th><th>Porta</th><th></th></tr></thead><tbody>${rules.map(r=>`<tr><td>${esc(r.id)}</td><td><span class="badge ${r.action==='accept'?'ok':'err'}">${esc(r.action)}</span></td><td>${esc(r.protocol)}</td><td>${esc(r.in_interface)}</td><td>${esc(r.dport_start||'any')}</td><td><button class="icon-btn" onclick="delRule('${esc(r.id)}')">Remover</button></td></tr>`).join('') || '<tr><td colspan="6">Nenhuma regra configurada</td></tr>'}</tbody></table></div>`;
+    $('fw-add').onclick = async () => { await api('/api/v1/firewall/rules','POST',{id:$('fw-id').value.trim(),direction:'input',action:$('fw-act').value,protocol:$('fw-pro').value,in_interface:$('fw-if').value.trim(),dport_start:$('fw-pt').value?Number($('fw-pt').value):undefined}); setPending(pendingChanges+1); navigate('firewall'); };
+    $('fw-prev').onclick = async () => openDrawer('Firewall Diff Preview', await api('/api/v1/firewall/preview','POST',{}));
+    $('fw-app').onclick = async () => { const r = await api('/api/v1/firewall/apply','POST',{confirm_secs:30}); openDrawer('Applied — Confirm Token', r); setPending(1); };
+    $('fw-rb').onclick = async () => { await api('/api/v1/firewall/rollback','POST',{}); setPending(0); navigate('firewall'); };
+  } else if (id === 'updates') {
+    const u = await api('/api/v1/system/updates');
+    area.innerHTML = hdr(meta, `<button class="btn btn-primary" id="u-chk">Check for Updates (AGP)</button>`) + `<div class="card"><pre>${esc(JSON.stringify(u,null,2))}</pre></div>`;
+    $('u-chk').onclick = async () => openDrawer('AGP Update Check', await api('/api/v1/updates/check','POST',{}));
+  } else if (id === 'ha') {
+    const c = await api('/api/v1/cluster/status');
+    area.innerHTML = hdr(meta, `<button class="btn btn-sec" id="ha-inv">Gerar Convite</button><button class="btn btn-sec" id="ha-syn">Sync Revisão</button>`) +
+      `<div class="kpi-grid">
+        <div class="card"><div class="kpi-label">Cluster</div><div class="kpi-val">${esc(c.cluster_id||'standalone')}</div></div>
+        <div class="card"><div class="kpi-label">Líder</div><div class="kpi-val">${esc(c.leader_id||'—')}</div></div>
+        <div class="card"><div class="kpi-label">Quorum</div><div class="kpi-val">${c.quorum_ok?'OK':'SEM QUORUM'}</div><div class="kpi-sub">${c.voters_healthy}/${c.voters_total} voters</div></div>
+        <div class="card"><div class="kpi-label">Termo / Rev</div><div class="kpi-val">${c.term} / ${c.sync_revision}</div></div>
+      </div>
+      <div class="card"><h3>Nós</h3><table><thead><tr><th>ID</th><th>Role</th><th>Saúde</th><th>Versão</th><th>Endereço</th></tr></thead><tbody>${(c.nodes||[]).map(n=>`<tr><td><b>${esc(n.node_id)}</b></td><td>${esc(n.role)}</td><td><span class="badge ${n.health==='HEALTHY'?'ok':'err'}">${esc(n.health)}</span></td><td>${esc(n.version)}</td><td>${esc(n.address)}</td></tr>`).join('')}</tbody></table></div>`;
+    $('ha-inv').onclick = async () => openDrawer('Enrollment Token', await api('/api/v1/cluster/invite','POST',{}));
+    $('ha-syn').onclick = async () => { await api('/api/v1/cluster/sync','POST',{}); navigate('ha'); };
+  } else if (id === 'users') {
+    const u = await api('/api/v1/users');
+    area.innerHTML = hdr(meta) + `<div class="card"><table><thead><tr><th>Usuário</th><th>Role</th><th>Criado em</th></tr></thead><tbody>${(u.users||[]).map(x=>`<tr><td><b>${esc(x.username)}</b></td><td><span class="badge info">${esc(x.role)}</span></td><td>${esc(x.created_at)}</td></tr>`).join('')}</tbody></table></div>`;
+  } else if (id === 'audit') {
+    const a = await api('/api/v1/audit');
+    area.innerHTML = hdr(meta) + `<div class="card"><table><thead><tr><th>Timestamp</th><th>Ator</th><th>Role</th><th>Ação</th><th>Recurso</th><th>Resultado</th><th>Detalhe</th></tr></thead><tbody>${(a.entries||[]).map(e=>`<tr><td>${esc(e.timestamp)}</td><td>${esc(e.actor)}</td><td>${esc(e.role)}</td><td>${esc(e.action)}</td><td>${esc(e.resource)}</td><td><span class="badge ${e.result==='ok'?'ok':'warn'}">${esc(e.result)}</span></td><td>${esc(e.detail)}</td></tr>`).join('')}</tbody></table></div>`;
+  } else if (id === 'nac') {
+    const n = await api('/api/v1/access-control');
+    area.innerHTML = hdr(meta, `<button class="btn btn-primary" id="v-gen">+ Gerar Voucher (60 min / 20 Mbps)</button>`) + `<div class="card"><pre>${esc(JSON.stringify(n,null,2))}</pre></div>`;
+    $('v-gen').onclick = async () => { const v = await api('/api/v1/access-control/vouchers','POST',{ttl_minutes:60,max_mbps:20}); showMsg($('global-msg'),'Voucher criado: '+v.code,true); navigate('nac'); };
+  } else if (id === 'hyperlayer') {
+    const hl = await api('/api/v1/security/layers');
+    const bars = (hl.layers||[]).map(l => {
+      const p = l.coverage_score ?? 0;
+      const col = p >= 70 ? '#0891b2' : (p >= 35 ? '#d97706' : '#dc2626');
+      return `<div style="display:grid;grid-template-columns:190px 1fr 48px;gap:10px;align-items:center;margin:7px 0">
+        <span style="font-size:12px"><b>${esc(l.id)}</b> ${esc(l.name)}</span>
+        <svg width="100%" height="14" viewBox="0 0 300 14" preserveAspectRatio="none"><rect width="300" height="14" rx="4" fill="var(--surface-sub)"/><rect width="${p*3}" height="14" rx="4" fill="${col}"/></svg>
+        <span style="font-size:11.5px;text-align:right;font-weight:600">${p}%</span>
+      </div>`;
+    }).join('');
+    area.innerHTML = hdr(meta) + `<div class="kpi-grid"><div class="card"><div class="kpi-label">HyperLayer Score</div><div class="kpi-val">${hl.deterministic_score}/100</div><div class="kpi-sub">L8–L10 são domínios AEGIS (não OSI)</div></div></div>
+      <div class="card"><h3>Cobertura por Camada (SVG Nativo — Zero CDN)</h3>${bars}</div>
+      <div class="card"><table><thead><tr><th>Camada</th><th>Domínio</th><th>Estado</th><th>Evidência Real</th><th>Limitações</th></tr></thead><tbody>${(hl.layers||[]).map(l=>`<tr><td><b>${esc(l.id)}</b> ${esc(l.name)}</td><td>${esc(l.domain)}</td><td><span class="badge ${l.state==='active'?'ok':'warn'}">${esc(l.state)}</span></td><td>${esc(l.evidence)}</td><td>${esc(l.limitations)}</td></tr>`).join('')}</tbody></table></div>`;
+  } else if (id === 'telemetry') {
+    const [snap, hist] = await Promise.all([api('/api/v1/telemetry/status'), api('/api/v1/telemetry/history')]);
+    const pts = (hist.samples||[]).slice(-40);
+    const maxCpu = Math.max(10, ...pts.map(s => s.cpu_pct ?? 0));
+    const poly = pts.length > 1 ? pts.map((s,i) => `${(i/(pts.length-1))*600},${95 - ((s.cpu_pct??0)/maxCpu)*85}`).join(' ') : '';
+    area.innerHTML = hdr(meta, `<button class="btn btn-sec" onclick="openDrawer('Snapshot JSON', ${JSON.stringify(snap).replace(/"/g,'&quot;')})">Snapshot JSON</button>`) +
+      `<div class="kpi-grid">
+        <div class="card"><div class="kpi-label">CPU</div><div class="kpi-val">${snap.system.cpu_usage_percent ?? 'N/D'}%</div></div>
+        <div class="card"><div class="kpi-label">Load 1m</div><div class="kpi-val">${snap.system.load_1m ?? 'N/D'}</div></div>
+        <div class="card"><div class="kpi-label">Conntrack</div><div class="kpi-val">${snap.firewall.conntrack_entries ?? 'N/D'}</div></div>
+        <div class="card"><div class="kpi-label">Qualidade</div><div class="kpi-val">${esc(snap.quality.status)}</div><div class="kpi-sub">${(snap.quality.unavailable||[]).length} indisponível(is)</div></div>
+      </div>
+      <div class="card"><h3>Histórico Local CPU (%) — SVG Nativo (${pts.length} amostras)</h3>${pts.length>1?`<svg width="100%" height="110" viewBox="0 0 600 105"><polyline fill="none" stroke="#0891b2" stroke-width="2.5" points="${poly}"/></svg>`:'<div style="color:var(--muted);padding:12px">Coletando histórico local… clique em Atualizar para gerar novas amostras reais.</div>'}</div>
+      <div class="card"><h3>Interfaces (RX/TX Real)</h3><table><thead><tr><th>Interface</th><th>RX Bytes</th><th>TX Bytes</th><th>RX Err</th><th>TX Err</th></tr></thead><tbody>${(snap.network.interfaces||[]).map(i=>`<tr><td><b>${esc(i.name)}</b></td><td>${i.rx_bytes}</td><td>${i.tx_bytes}</td><td>${i.rx_errors}</td><td>${i.tx_errors}</td></tr>`).join('')}</tbody></table></div>`;
+  } else if (id === 'reports') {
+    const r = await api('/api/v1/reports');
+    area.innerHTML = hdr(meta, `<button class="btn btn-primary" id="rep-gen">+ Gerar Relatório PDF A4 (Real)</button>`) +
+      `<div class="card"><h3>Relatórios Armazenados Fora do Webroot (${(r.reports||[]).length})</h3><table><thead><tr><th>ID</th><th>Tamanho</th><th>Ação</th></tr></thead><tbody>${(r.reports||[]).map(x=>`<tr><td><b>${esc(x.id)}</b></td><td>${x.size_bytes} B</td><td><a class="btn btn-sec" style="text-decoration:none" href="${esc(x.download_url)}">Baixar PDF</a></td></tr>`).join('') || '<tr><td colspan="3">Nenhum relatório gerado ainda.</td></tr>'}</tbody></table></div>`;
+    $('rep-gen').onclick = async () => { const created = await api('/api/v1/reports','POST',{type:'executive',period:'7d'}); showMsg($('global-msg'),'PDF gerado: '+created.id,true); navigate('reports'); };
+  } else if (id === 'cmdcenter') {
+    const c = await api('/api/v1/diagnostics/jobs');
+    area.innerHTML = hdr(meta) + `<div class="card"><div style="margin-bottom:8px"><span class="badge err">Web Terminal PTY: DESABILITADO POR PADRÃO</span> <span style="color:var(--muted);font-size:12px">${esc(c.web_terminal_policy)}</span></div>
+      <div class="form-grid"><div><label class="lbl">Ferramenta Tipada (Zero Shell)</label><select id="cc-tool">${(c.allowed_tools||[]).map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select></div><div><label class="lbl">Destino (ping/dig)</label><input id="cc-tgt" placeholder="127.0.0.1"></div></div>
+      <button class="btn btn-primary" id="cc-run">Executar Diagnóstico</button></div><div class="card"><pre id="cc-out">Selecione uma ferramenta acima.</pre></div>`;
+    $('cc-run').onclick = async () => { $('cc-out').textContent = JSON.stringify(await api('/api/v1/diagnostics/jobs','POST',{tool:$('cc-tool').value,target:$('cc-tgt').value.trim()}),null,2); };
+  } else if (id === 'connect') {
+    const c = await api('/api/v1/connectors');
+    area.innerHTML = hdr(meta) + `<div class="card"><h3>AEGIS Connect — Registro Unificado (${c.total} conectores · Cloud opcional)</h3><table><thead><tr><th>ID</th><th>Conector</th><th>Categoria</th><th>Tipo</th><th>Acesso</th><th>Estado</th><th>Binário</th></tr></thead><tbody>${(c.connectors||[]).map(x=>`<tr><td><b>${esc(x.id)}</b></td><td>${esc(x.name)}</td><td>${esc(x.category)}</td><td>${esc(x.kind)}</td><td>${esc(x.access)}</td><td><span class="badge ${x.state==='healthy'?'ok':(x.state==='unsupported'?'err':'warn')}">${esc(x.state)}</span></td><td>${x.binary_installed?'✓':'—'}</td></tr>`).join('')}</tbody></table></div>`;
+  } else if (id === 'migration') {
+    area.innerHTML = hdr(meta) + `<div class="card"><div class="form-grid"><div><label class="lbl">Formato</label><select id="mig-fmt"><option value="opnsense">OPNsense XML</option><option value="pfsense">pfSense XML</option><option value="nftables">nftables</option><option value="iptables">iptables</option></select></div></div><label class="lbl">Configuração (dry-run — nunca aplica automaticamente)</label><textarea id="mig-txt"></textarea><button class="btn btn-primary" style="margin-top:10px" id="mig-btn">Analisar (Dry-Run)</button></div>`;
+    $('mig-btn').onclick = async () => openDrawer('Relatório de Migração (Dry-Run)', await api('/api/v1/migration/analyze','POST',{format:$('mig-fmt').value,content:$('mig-txt').value}));
+  } else {
+    const map = {
+      certificates: '/api/v1/system/certificates', backup: '/api/v1/configuration/backup',
+      protocols: '/api/v1/protocols', quantum: '/api/v1/quantum', zones: '/api/v1/zones',
+      ipam: '/api/v1/ipam', nat: '/api/v1/nat', qos: '/api/v1/qos', dhcp: '/api/v1/dhcp',
+      dns: '/api/v1/dns', ids: '/api/v1/ids', vpn: '/api/v1/vpn', routing: '/api/v1/routes',
+      sdwan: '/api/v1/sdwan', soc: '/api/v1/soc', threatintel: '/api/v1/threat-intel',
+      cloudflare: '/api/v1/cloudflare', diagnostics: '/api/v1/system/diagnostics',
+      ai: '/api/v1/ai', monitoring: '/api/v1/monitoring/prometheus', agl: null,
+    };
+    if (id === 'agl') {
+      area.innerHTML = hdr(meta) + `<div class="card"><label class="lbl">Política AGL</label><textarea id="agl-in">policy default {\n  allow lan -> wan tcp 443;\n}</textarea><div style="display:flex;gap:8px;margin-top:10px"><button class="btn btn-sec" id="agl-chk">Check</button><button class="btn btn-primary" id="agl-cmp">Compile IR</button></div></div>`;
+      $('agl-chk').onclick = async () => openDrawer('AGL Check', await api('/api/v1/agl/check','POST',{source:$('agl-in').value}));
+      $('agl-cmp').onclick = async () => openDrawer('AGL Compiled IR', await api('/api/v1/agl/compile','POST',{source:$('agl-in').value}));
+    } else {
+      const data = await api(map[id] || '/api/v1/system/status');
+      area.innerHTML = hdr(meta, `<button class="btn btn-sec" onclick='openDrawer("JSON", ${JSON.stringify(data).replace(/'/g,"&#39;")})'>Abrir Drawer</button>`) + `<div class="card"><pre>${esc(typeof data.metrics === 'string' ? data.metrics : JSON.stringify(data, null, 2))}</pre></div>`;
+    }
+  }
+}
+
+window.delRule = async id => { await api('/api/v1/firewall/rules/delete','POST',{id}); setPending(pendingChanges+1); navigate('firewall'); };
+$('sb-toggle').onclick = () => $('app-view').classList.toggle('collapsed');
+$('theme-btn').onclick = () => {
+  currentTheme = currentTheme === 'light' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', currentTheme);
+  localStorage.setItem('aegis_theme', currentTheme);
+};
+$('global-search').oninput = e => renderSidebar(e.target.value);
+$('apply-top-btn').onclick = () => navigate('firewall');
+$('logout-btn').onclick = async () => { try { await api('/api/v1/auth/logout','POST',{}); } catch {} location.reload(); };
+
+async function initAuth() {
+  const st = await api('/api/v1/auth/status');
+  if (st.authenticated) {
+    csrfToken = st.csrf_token || '';
+    $('whoami').textContent = `${st.user.username} (${st.user.role})`;
+    $('auth-view').classList.add('hidden');
+    $('app-view').classList.remove('hidden');
+    renderSidebar(); renderBars(); navigate('dashboard');
+    return;
+  }
+  $('auth-subtitle').textContent = st.needs_setup
+    ? 'Primeiro acesso: defina o usuário administrador e senha forte.'
+    : 'Autentique-se com sua conta administrativa local.';
+  $('auth-btn').textContent = st.needs_setup ? 'Criar Administrador' : 'Entrar no Console';
+  $('auth-btn').onclick = async () => {
+    try {
+      const ep = st.needs_setup ? '/api/v1/auth/setup' : '/api/v1/auth/login';
+      const r = await api(ep, 'POST', { username: $('auth-user').value.trim(), password: $('auth-pass').value });
+      csrfToken = r.csrf_token || r.csrf || '';
+      location.reload();
+    } catch (e) { showMsg($('auth-msg'), e.message, false); }
+  };
+}
+initAuth();
+</script>
+</body>
+</html>

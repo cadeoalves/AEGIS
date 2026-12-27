@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodic AGP v1.0 Update Check Timer (with randomized jitter)
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=24h
+RandomizedDelaySec=600
+Persistent=true
+
+[Install]
+WantedBy=timers.target

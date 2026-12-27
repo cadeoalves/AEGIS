@@ -1,0 +1,14 @@
+[Unit]
+Description=AEGIS Protocol (AGP v1.0) Update Check Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Slice=aegis-background.slice
+Type=oneshot
+ExecStart=/usr/local/bin/aegis-updater check
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/aegis/updates

@@ -1,0 +1,20 @@
+[Unit]
+Description=AEGIS Restricted Package Management Daemon (UNIX Socket)
+After=network-online.target
+
+[Service]
+Slice=aegis-background.slice
+Type=simple
+User=root
+Group=aegis
+Environment=AEGIS_PKG_SOCKET=/run/aegis/pkg-agent.sock
+RuntimeDirectory=aegis
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/local/bin/aegis-pkg
+Restart=on-failure
+RestartSec=2
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,7 @@
+[Unit]
+Description=AEGIS Background Workloads Slice (Updates, Packages, Reports, AI Analysis)
+
+[Slice]
+CPUWeight=20
+IOWeight=20
+MemoryMax=768M

@@ -1,0 +1,7 @@
+[Unit]
+Description=AEGIS Control Plane Slice (Web Admin & Cluster Daemon)
+
+[Slice]
+CPUWeight=50
+IOWeight=50
+MemoryMax=1G

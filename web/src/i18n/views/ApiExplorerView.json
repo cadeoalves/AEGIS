@@ -1,0 +1,32 @@
+{
+  "en-US": {
+    "vw_apiexplorer.title": "API Explorer (Developer Tools)",
+    "vw_apiexplorer.subtitle": "Dedicated technical area for inspecting raw JSON responses — never used as the main administrative screen",
+    "vw_apiexplorer.status_label": "Dev Tool"
+  },
+  "pt-BR": {
+    "vw_apiexplorer.title": "API Explorer (Ferramentas de Desenvolvedor)",
+    "vw_apiexplorer.subtitle": "Área técnica dedicada para inspeção de respostas JSON brutas — nunca usada como tela administrativa principal",
+    "vw_apiexplorer.status_label": "Ferramenta Dev"
+  },
+  "pt-PT": {
+    "vw_apiexplorer.title": "API Explorer (Ferramentas de Programador)",
+    "vw_apiexplorer.subtitle": "Área técnica dedicada à inspeção de respostas JSON em bruto — nunca utilizada como ecrã administrativo principal",
+    "vw_apiexplorer.status_label": "Ferramenta Dev"
+  },
+  "es-ES": {
+    "vw_apiexplorer.title": "API Explorer (Herramientas de Desarrollo)",
+    "vw_apiexplorer.subtitle": "Área técnica dedicada a la inspección de respuestas JSON sin procesar — nunca se usa como pantalla administrativa principal",
+    "vw_apiexplorer.status_label": "Herramienta Dev"
+  },
+  "de-DE": {
+    "vw_apiexplorer.title": "API Explorer (Entwicklerwerkzeuge)",
+    "vw_apiexplorer.subtitle": "Dedizierter technischer Bereich zur Inspektion roher JSON-Antworten — wird nie als Hauptverwaltungsoberfläche verwendet",
+    "vw_apiexplorer.status_label": "Entwickler-Tool"
+  },
+  "fr-FR": {
+    "vw_apiexplorer.title": "API Explorer (Outils Développeur)",
+    "vw_apiexplorer.subtitle": "Espace technique dédié à l'inspection des réponses JSON brutes — jamais utilisé comme écran d'administration principal",
+    "vw_apiexplorer.status_label": "Outil Dev"
+  }
+}

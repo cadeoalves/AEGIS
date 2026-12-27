@@ -1,0 +1,148 @@
+# AEGIS Native Protocol Suite Registry (/etc/aegis/protocols.toml)
+# Consolidated as AGP core + namespaces + profiles + complementary technologies.
+
+[agp]
+name = "AEGIS Gateway Protocol"
+version = "1.2"
+kind = "transport_core"
+status = "integration_tested"
+transport = "HTTPS TLS 1.3 + JSON UTF-8"
+
+[asp]
+name = "AEGIS Synchronization Protocol"
+version = "1.0"
+kind = "agp_namespace"
+status = "partial"
+wan_default = "disabled"
+
+[atp]
+name = "AEGIS Threat Protocol"
+version = "1.0"
+kind = "agp_namespace"
+status = "partial"
+wan_default = "disabled"
+
+[aip]
+name = "AEGIS Intelligence Protocol"
+version = "1.0"
+kind = "agp_namespace"
+status = "implemented"
+wan_default = "disabled"
+
+[aop]
+name = "AEGIS Observability Protocol"
+version = "1.0"
+kind = "agp_namespace"
+status = "implemented"
+wan_default = "disabled"
+
+[aup]
+name = "AEGIS Update Protocol"
+version = "1.2"
+kind = "agp_namespace"
+status = "integration_tested"
+crypto_profile = "Ed25519 + SHA-256 (TUF-aligned)"
+
+[adp]
+name = "AEGIS Discovery Protocol"
+version = "1.0"
+kind = "agp_namespace"
+status = "design_only"
+wan_default = "disabled"
+
+[arp_s]
+name = "AEGIS Recovery Protocol"
+version = "1.0"
+kind = "agp_namespace"
+status = "partial"
+wan_default = "disabled"
+
+[agp_q]
+name = "AEGIS Quantum-Ready Profile"
+version = "1.2"
+kind = "profile"
+status = "integration_tested"
+openssl_required = "3.5+"
+kem_hybrid = "X25519MLKEM768"
+sig_hybrid = "Ed25519+ML-DSA-65"
+fips_standards = ["FIPS 203 (ML-KEM)", "FIPS 204 (ML-DSA)", "FIPS 205 (SLH-DSA)"]
+disclaimer = "Quantum-ready using OpenSSL 3.5+ FIPS implementations; not unconditionally quantum-proof."
+
+[agl]
+name = "AEGIS Gateway Language"
+version = "1.0"
+kind = "language"
+status = "integration_tested"
+binary = "/usr/local/bin/aglc"
+
+[aac]
+name = "AEGIS Autonomous Continuity"
+version = "1.1"
+kind = "engine"
+status = "integration_tested"
+daemon = "/usr/local/bin/aegis-clusterd"
+cli = "/usr/local/bin/aegis-cluster"
+default_mode = "standalone"
+
+[ahl]
+name = "AEGIS HyperLayer"
+version = "1.0"
+kind = "architecture"
+status = "implemented"
+layers = "L1-L7 (OSI) + L8-L10 (AEGIS architectural extensions)"
+
+[acp]
+name = "AEGIS Challenge Protocol"
+version = "1.0"
+kind = "agp_namespace"
+status = "implemented"
+wan_default = "disabled"
+
+[aep]
+name = "AEGIS Entropy Protocol"
+version = "1.0"
+kind = "engine"
+status = "implemented"
+primary_source = "/dev/urandom"
+
+[abp]
+name = "AEGIS Beacon Protocol"
+version = "1.0"
+kind = "agp_namespace"
+status = "design_only"
+wan_default = "disabled"
+
+[acnp]
+name = "AEGIS Containment Protocol"
+version = "1.0"
+kind = "agp_namespace"
+status = "implemented"
+wan_default = "disabled"
+
+[aigp]
+name = "AEGIS Integrity Guard Protocol"
+version = "1.0"
+kind = "engine"
+status = "implemented"
+mode = "software_reported_sha256"
+
+[omnidefense]
+name = "AEGIS OmniDefense Architecture"
+version = "1.0"
+kind = "architecture"
+status = "implemented"
+nft_table = "inet aegis_egress"
+
+[aap]
+name = "AEGIS Application Protocol"
+version = "1.0"
+kind = "agp_namespace"
+status = "implemented"
+wan_default = "disabled"
+
+[adf]
+name = "AEGIS Defense Fabric"
+version = "1.0"
+kind = "architecture"
+status = "implemented"
+agent_binary = "/usr/local/bin/aegis-agent"

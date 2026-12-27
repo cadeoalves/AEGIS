@@ -1,0 +1,68 @@
+{
+  "en-US": {
+    "vw_hyperlayer.title": "AEGIS HyperLayer L1–L10",
+    "vw_hyperlayer.subtitle": "L1–L7 follow the OSI model; L8–L10 are proprietary AEGIS security domains. Unknown never counts as protected.",
+    "vw_hyperlayer.score_badge": "Score {score}/100",
+    "vw_hyperlayer.chart_title": "Score by Layer",
+    "vw_hyperlayer.click_details": "Click for evidence details.",
+    "vw_hyperlayer.drawer_layer": "Layer",
+    "vw_hyperlayer.drawer_status": "Status",
+    "vw_hyperlayer.drawer_score": "Score",
+    "vw_hyperlayer.drawer_summary": "Summary"
+  },
+  "pt-BR": {
+    "vw_hyperlayer.title": "AEGIS HyperLayer L1–L10",
+    "vw_hyperlayer.subtitle": "L1–L7 seguem o modelo OSI; L8–L10 são domínios proprietários de segurança AEGIS. Desconhecido nunca conta como protegido.",
+    "vw_hyperlayer.score_badge": "Score {score}/100",
+    "vw_hyperlayer.chart_title": "Pontuação por Camada",
+    "vw_hyperlayer.click_details": "Clique para detalhes de evidências.",
+    "vw_hyperlayer.drawer_layer": "Camada",
+    "vw_hyperlayer.drawer_status": "Status",
+    "vw_hyperlayer.drawer_score": "Score",
+    "vw_hyperlayer.drawer_summary": "Resumo"
+  },
+  "pt-PT": {
+    "vw_hyperlayer.title": "AEGIS HyperLayer L1–L10",
+    "vw_hyperlayer.subtitle": "L1–L7 seguem o modelo OSI; L8–L10 são domínios proprietários de segurança AEGIS. Desconhecido nunca conta como protegido.",
+    "vw_hyperlayer.score_badge": "Pontuação {score}/100",
+    "vw_hyperlayer.chart_title": "Pontuação por Camada",
+    "vw_hyperlayer.click_details": "Clique para detalhes de evidências.",
+    "vw_hyperlayer.drawer_layer": "Camada",
+    "vw_hyperlayer.drawer_status": "Estado",
+    "vw_hyperlayer.drawer_score": "Pontuação",
+    "vw_hyperlayer.drawer_summary": "Resumo"
+  },
+  "es-ES": {
+    "vw_hyperlayer.title": "AEGIS HyperLayer L1–L10",
+    "vw_hyperlayer.subtitle": "L1–L7 siguen el modelo OSI; L8–L10 son dominios propietarios de seguridad AEGIS. Desconocido nunca cuenta como protegido.",
+    "vw_hyperlayer.score_badge": "Puntuación {score}/100",
+    "vw_hyperlayer.chart_title": "Puntuación por Capa",
+    "vw_hyperlayer.click_details": "Haga clic para ver detalles de evidencias.",
+    "vw_hyperlayer.drawer_layer": "Capa",
+    "vw_hyperlayer.drawer_status": "Estado",
+    "vw_hyperlayer.drawer_score": "Puntuación",
+    "vw_hyperlayer.drawer_summary": "Resumen"
+  },
+  "de-DE": {
+    "vw_hyperlayer.title": "AEGIS HyperLayer L1–L10",
+    "vw_hyperlayer.subtitle": "L1–L7 folgen dem OSI-Modell; L8–L10 sind proprietäre AEGIS-Sicherheitsdomänen. Unbekannt zählt niemals als geschützt.",
+    "vw_hyperlayer.score_badge": "Bewertung {score}/100",
+    "vw_hyperlayer.chart_title": "Bewertung nach Schicht",
+    "vw_hyperlayer.click_details": "Klicken Sie für Nachweisdetails.",
+    "vw_hyperlayer.drawer_layer": "Schicht",
+    "vw_hyperlayer.drawer_status": "Status",
+    "vw_hyperlayer.drawer_score": "Bewertung",
+    "vw_hyperlayer.drawer_summary": "Zusammenfassung"
+  },
+  "fr-FR": {
+    "vw_hyperlayer.title": "AEGIS HyperLayer L1–L10",
+    "vw_hyperlayer.subtitle": "L1–L7 suivent le modèle OSI ; L8–L10 sont des domaines de sécurité propriétaires AEGIS. Inconnu ne compte jamais comme protégé.",
+    "vw_hyperlayer.score_badge": "Score {score}/100",
+    "vw_hyperlayer.chart_title": "Score par Couche",
+    "vw_hyperlayer.click_details": "Cliquez pour voir les détails des preuves.",
+    "vw_hyperlayer.drawer_layer": "Couche",
+    "vw_hyperlayer.drawer_status": "Statut",
+    "vw_hyperlayer.drawer_score": "Score",
+    "vw_hyperlayer.drawer_summary": "Résumé"
+  }
+}

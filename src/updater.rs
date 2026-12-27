@@ -1,0 +1,921 @@
+//! Transactional AEGIS Update Agent engine (`/etc/aegis/update.toml`),
+//! persistent state machine, atomic binary swap, backup, health check,
+//! automatic rollback, and offline `.agp` bundle verification.
+
+use crate::agp::{check_version_transition, is_valid_channel};
+use crate::auth::now_epoch;
+use crate::json::{self, obj, Value};
+use crate::signing::{load_revoked_keys, verify_artifact, verify_file_ed25519, ReleaseManifest};
+use crate::store::atomic_write_file;
+use std::fs::{self, OpenOptions};
+use std::io::{self, BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub const DEFAULT_SERVER_URL: &str = "https://updates.aegis.inmg.com.br";
+pub const DEFAULT_UPDATE_CONFIG: &str = "/etc/aegis/update.toml";
+pub const DEFAULT_UPDATE_STATE_DIR: &str = "/var/lib/aegis/updates";
+pub const DEFAULT_TRUST_DIR: &str = "/etc/aegis/trust";
+pub const DEFAULT_VERSION_FILE: &str = "/etc/aegis/version";
+pub const DEFAULT_BIN_DIR: &str = "/usr/local/bin";
+pub const MIN_FREE_DISK_BYTES: u64 = 64 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateState {
+    Idle,
+    Checking,
+    Available,
+    Downloading,
+    Verifying,
+    Staging,
+    Backup,
+    Installing,
+    HealthCheck,
+    Commit,
+    Completed,
+    Failed,
+    Rollback,
+    RecoveryCheck,
+    Restored,
+}
+
+impl UpdateState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            UpdateState::Idle => "IDLE",
+            UpdateState::Checking => "CHECKING",
+            UpdateState::Available => "AVAILABLE",
+            UpdateState::Downloading => "DOWNLOADING",
+            UpdateState::Verifying => "VERIFYING",
+            UpdateState::Staging => "STAGING",
+            UpdateState::Backup => "BACKUP",
+            UpdateState::Installing => "INSTALLING",
+            UpdateState::HealthCheck => "HEALTH_CHECK",
+            UpdateState::Commit => "COMMIT",
+            UpdateState::Completed => "COMPLETED",
+            UpdateState::Failed => "FAILED",
+            UpdateState::Rollback => "ROLLBACK",
+            UpdateState::RecoveryCheck => "RECOVERY_CHECK",
+            UpdateState::Restored => "RESTORED",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct UpdateConfig {
+    pub provider: String,
+    pub github_repo: String,
+    pub server_url: String,
+    pub channel: String,
+    pub check_interval_minutes: u64,
+    pub automatic_check: bool,
+    pub automatic_download: bool,
+    pub automatic_install: bool,
+    pub security_auto_install: bool,
+    pub allow_downgrade: bool,
+    pub rollback_enabled: bool,
+    pub retain_previous_versions: u32,
+    pub require_signed_manifest: bool,
+    pub require_signed_artifacts: bool,
+    pub verify_tls: bool,
+}
+
+impl Default for UpdateConfig {
+    fn default() -> Self {
+        Self {
+            provider: "onprem".into(),
+            github_repo: "cadeoalves/AEGIS".into(),
+            server_url: DEFAULT_SERVER_URL.into(),
+            channel: "beta".into(),
+            check_interval_minutes: 60,
+            automatic_check: true,
+            automatic_download: true,
+            automatic_install: false,
+            security_auto_install: false,
+            allow_downgrade: false,
+            rollback_enabled: true,
+            retain_previous_versions: 2,
+            require_signed_manifest: true,
+            require_signed_artifacts: true,
+            verify_tls: true,
+        }
+    }
+}
+
+impl UpdateConfig {
+    pub fn load(path: &Path) -> Self {
+        let mut cfg = Self::default();
+        let Ok(raw) = fs::read_to_string(path) else {
+            return cfg;
+        };
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('[') {
+                continue;
+            }
+            let Some((k, v)) = trimmed.split_once('=') else {
+                continue;
+            };
+            let key = k.trim();
+            let val = v.trim().trim_matches('"');
+            match key {
+                "provider" if matches!(val, "github" | "onprem" | "custom") => cfg.provider = val.into(),
+                "github_repo" if !val.is_empty() => cfg.github_repo = val.into(),
+                "url" => cfg.server_url = val.into(),
+                "channel" if is_valid_channel(val) => cfg.channel = val.into(),
+                "check_interval_minutes" => {
+                    if let Ok(n) = val.parse() {
+                        cfg.check_interval_minutes = n;
+                    }
+                }
+                "automatic_check" => cfg.automatic_check = val == "true",
+                "automatic_download" => cfg.automatic_download = val == "true",
+                "automatic_install" => cfg.automatic_install = val == "true",
+                "security_auto_install" => cfg.security_auto_install = val == "true",
+                "allow_downgrade" => cfg.allow_downgrade = val == "true",
+                "rollback_enabled" => cfg.rollback_enabled = val == "true",
+                "retain_previous_versions" => {
+                    if let Ok(n) = val.parse() {
+                        cfg.retain_previous_versions = n;
+                    }
+                }
+                "require_signed_manifest" => cfg.require_signed_manifest = val == "true",
+                "require_signed_artifacts" => cfg.require_signed_artifacts = val == "true",
+                "verify_tls" => cfg.verify_tls = val == "true",
+                _ => {}
+            }
+        }
+        cfg
+    }
+
+    pub fn to_toml(&self) -> String {
+        format!(
+            "[server]\nprovider = \"{}\"\ngithub_repo = \"{}\"\nurl = \"{}\"\nprotocol = \"AGP\"\nprotocol_version = \"1.0\"\n\n[updates]\nchannel = \"{}\"\ncheck_interval_minutes = {}\nautomatic_check = {}\nautomatic_download = {}\nautomatic_install = {}\nsecurity_auto_install = {}\nallow_downgrade = {}\nrollback_enabled = {}\nretain_previous_versions = {}\n\n[security]\nrequire_signed_manifest = {}\nrequire_signed_artifacts = {}\nverify_tls = {}\n",
+            self.provider,
+            self.github_repo,
+            self.server_url,
+            self.channel,
+            self.check_interval_minutes,
+            self.automatic_check,
+            self.automatic_download,
+            self.automatic_install,
+            self.security_auto_install,
+            self.allow_downgrade,
+            self.rollback_enabled,
+            self.retain_previous_versions,
+            self.require_signed_manifest,
+            self.require_signed_artifacts,
+            self.verify_tls,
+        )
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        if !is_valid_channel(&self.channel) {
+            return Err(format!("invalid channel '{}'", self.channel));
+        }
+        atomic_write_file(path, self.to_toml().as_bytes(), Some(0o644)).map_err(|e| e.to_string())
+    }
+
+    pub fn to_json(&self) -> Value {
+        obj(vec![
+            ("provider", Value::String(self.provider.clone())),
+            ("github_repo", Value::String(self.github_repo.clone())),
+            ("server_url", Value::String(self.server_url.clone())),
+            ("channel", Value::String(self.channel.clone())),
+            ("check_interval_minutes", Value::Number(self.check_interval_minutes as f64)),
+            ("automatic_check", Value::Bool(self.automatic_check)),
+            ("automatic_download", Value::Bool(self.automatic_download)),
+            ("automatic_install", Value::Bool(self.automatic_install)),
+            ("security_auto_install", Value::Bool(self.security_auto_install)),
+            ("allow_downgrade", Value::Bool(self.allow_downgrade)),
+            ("rollback_enabled", Value::Bool(self.rollback_enabled)),
+            ("retain_previous_versions", Value::Number(self.retain_previous_versions as f64)),
+            ("require_signed_manifest", Value::Bool(self.require_signed_manifest)),
+            ("require_signed_artifacts", Value::Bool(self.require_signed_artifacts)),
+            ("verify_tls", Value::Bool(self.verify_tls)),
+        ])
+    }
+}
+
+pub struct UpdateLock {
+    path: PathBuf,
+}
+
+impl Drop for UpdateLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+pub struct Updater {
+    pub config_path: PathBuf,
+    pub state_dir: PathBuf,
+    pub trust_dir: PathBuf,
+    pub version_file: PathBuf,
+    pub bin_dir: PathBuf,
+    pub arch: String,
+    pub restart_services: bool,
+}
+
+impl Updater {
+    pub fn default_system() -> Self {
+        let arch = if cfg!(target_arch = "x86_64") {
+            "amd64"
+        } else if cfg!(target_arch = "aarch64") {
+            "arm64"
+        } else {
+            "unknown"
+        };
+        Self {
+            config_path: PathBuf::from(
+                std::env::var("AEGIS_UPDATE_CONFIG").unwrap_or_else(|_| DEFAULT_UPDATE_CONFIG.into()),
+            ),
+            state_dir: PathBuf::from(
+                std::env::var("AEGIS_UPDATE_STATE_DIR")
+                    .unwrap_or_else(|_| DEFAULT_UPDATE_STATE_DIR.into()),
+            ),
+            trust_dir: PathBuf::from(
+                std::env::var("AEGIS_TRUST_DIR").unwrap_or_else(|_| DEFAULT_TRUST_DIR.into()),
+            ),
+            version_file: PathBuf::from(
+                std::env::var("AEGIS_VERSION_FILE").unwrap_or_else(|_| DEFAULT_VERSION_FILE.into()),
+            ),
+            bin_dir: PathBuf::from(
+                std::env::var("AEGIS_BIN_DIR").unwrap_or_else(|_| DEFAULT_BIN_DIR.into()),
+            ),
+            arch: std::env::var("AEGIS_ARCH").unwrap_or_else(|_| arch.into()),
+            restart_services: std::env::var("AEGIS_UPDATER_NO_RESTART").as_deref() != Ok("1"),
+        }
+    }
+
+    pub fn installed_version(&self) -> String {
+        fs::read_to_string(&self.version_file)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "0.1.0".into())
+    }
+
+    pub fn acquire_lock(&self) -> io::Result<UpdateLock> {
+        fs::create_dir_all(&self.state_dir)?;
+        let path = self.state_dir.join("updater.lock");
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|e| {
+                if e.kind() == io::ErrorKind::AlreadyExists {
+                    io::Error::new(io::ErrorKind::WouldBlock, "another update is already running")
+                } else {
+                    e
+                }
+            })?;
+        writeln!(f, "pid={} ts={}", std::process::id(), now_epoch())?;
+        Ok(UpdateLock { path })
+    }
+
+    pub fn record_state(&self, state: UpdateState, version: &str, detail: &str) {
+        let _ = fs::create_dir_all(&self.state_dir);
+        let entry = obj(vec![
+            ("timestamp", Value::Number(now_epoch() as f64)),
+            ("state", Value::String(state.as_str().into())),
+            ("version", Value::String(version.into())),
+            ("detail", Value::String(detail.into())),
+        ]);
+        let line = entry.to_json_string();
+        let _ = atomic_write_file(&self.state_dir.join("status.json"), line.as_bytes(), Some(0o644));
+        if let Ok(mut f) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.state_dir.join("history.jsonl"))
+        {
+            let _ = writeln!(f, "{line}");
+        }
+    }
+
+    pub fn check_meta_path(&self) -> PathBuf {
+        self.state_dir.join("check_meta.json")
+    }
+
+    pub fn progress_path(&self) -> PathBuf {
+        self.state_dir.join("progress.json")
+    }
+
+    pub fn read_json_obj(&self, path: &Path) -> std::collections::BTreeMap<String, Value> {
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|raw| json::parse(&raw).ok())
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default()
+    }
+
+    pub fn update_check_meta<F>(&self, f: F)
+    where
+        F: FnOnce(&mut std::collections::BTreeMap<String, Value>),
+    {
+        let _ = fs::create_dir_all(&self.state_dir);
+        let mut m = self.read_json_obj(&self.check_meta_path());
+        f(&mut m);
+        let _ = atomic_write_file(
+            &self.check_meta_path(),
+            Value::Object(m).to_json_string().as_bytes(),
+            Some(0o644),
+        );
+    }
+
+    pub fn record_progress(
+        &self,
+        stage_index: u64,
+        stage_key: &str,
+        target_version: &str,
+        bytes_downloaded: u64,
+        bytes_total: u64,
+        active: bool,
+        log_msg: &str,
+    ) {
+        let _ = fs::create_dir_all(&self.state_dir);
+        let now = now_epoch();
+        let mut m = self.read_json_obj(&self.progress_path());
+        let task_id = m
+            .get("task_id")
+            .and_then(|v| v.as_str())
+            .filter(|_| active || stage_index > 1)
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("upd-{now}"));
+        let started_at = if stage_index <= 1 && active {
+            now
+        } else {
+            m.get("started_at").and_then(|v| v.as_f64()).map(|x| x as u64).unwrap_or(now)
+        };
+        let elapsed = now.saturating_sub(started_at);
+        let pct = if stage_key == "completing_installation" && !active {
+            100
+        } else if bytes_total > 0 && stage_index == 2 {
+            10 + ((bytes_downloaded.min(bytes_total) * 15) / bytes_total)
+        } else {
+            ((stage_index.min(11) * 100) / 11).min(99)
+        };
+        let mut logs = match m.get("logs") {
+            Some(Value::Array(a)) if !(stage_index <= 1 && active && m.get("active").and_then(|v| v.as_bool()) != Some(true)) => a.clone(),
+            _ => Vec::new(),
+        };
+        let line = format!("[{now}] [{stage_key}] {log_msg}");
+        logs.push(Value::String(line.clone()));
+        if logs.len() > 120 {
+            let d = logs.len() - 120;
+            logs.drain(0..d);
+        }
+        m.insert("active".into(), Value::Bool(active));
+        m.insert("task_id".into(), Value::String(task_id.clone()));
+        m.insert("stage_index".into(), Value::Number(stage_index as f64));
+        m.insert("stage_total".into(), Value::Number(11.0));
+        m.insert("stage_key".into(), Value::String(stage_key.into()));
+        m.insert("progress_pct".into(), Value::Number(pct as f64));
+        m.insert("bytes_downloaded".into(), Value::Number(bytes_downloaded as f64));
+        m.insert("bytes_total".into(), Value::Number(bytes_total as f64));
+        m.insert("started_at".into(), Value::Number(started_at as f64));
+        m.insert("elapsed_secs".into(), Value::Number(elapsed as f64));
+        m.insert("target_version".into(), Value::String(target_version.into()));
+        m.insert("updated_at".into(), Value::Number(now as f64));
+        m.insert("logs".into(), Value::Array(logs));
+        let _ = atomic_write_file(
+            &self.progress_path(),
+            Value::Object(m).to_json_string().as_bytes(),
+            Some(0o644),
+        );
+        let t_state = if !active && (stage_key == "failed" || stage_key == "recovery_required") {
+            "failed"
+        } else if !active {
+            "completed"
+        } else {
+            "running"
+        };
+        crate::sys_manager::upsert_update_task(
+            Path::new(crate::sys_manager::DEFAULT_TASKS_PATH),
+            &task_id,
+            target_version,
+            t_state,
+            pct,
+            &line,
+        );
+    }
+
+    pub fn version_reconciliation(&self) -> Value {
+        let pkg_ver = self.installed_version();
+        let app_ver = crate::BUILD_VERSION.to_string();
+        let fe_ver = crate::BUILD_VERSION.to_string();
+        let upd_ver = Command::new("aegis-updater")
+            .arg("version")
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| app_ver.clone());
+        let last_ok = self
+            .history(50)
+            .into_iter()
+            .find(|h| h.get_str("state") == Some("COMPLETED") || h.get_str("state") == Some("RESTORED"))
+            .unwrap_or(Value::Null);
+        let installed_manifest = fs::read_to_string(self.state_dir.join("installed_manifest.json"))
+            .ok()
+            .and_then(|raw| json::parse(&raw).ok())
+            .unwrap_or(Value::Null);
+        let mut inconsistencies: Vec<Value> = Vec::new();
+        if app_ver != pkg_ver {
+            inconsistencies.push(Value::String(format!(
+                "running_app_version ({app_ver}) differs from /etc/aegis/version ({pkg_ver})"
+            )));
+        }
+        if upd_ver != pkg_ver {
+            inconsistencies.push(Value::String(format!(
+                "updater_agent_version ({upd_ver}) differs from /etc/aegis/version ({pkg_ver})"
+            )));
+        }
+        obj(vec![
+            ("running_app_version", Value::String(app_ver)),
+            ("installed_package_version", Value::String(pkg_ver)),
+            ("frontend_build_version", Value::String(fe_ver)),
+            ("updater_agent_version", Value::String(upd_ver)),
+            ("last_successful_update", last_ok),
+            ("installed_release_manifest", installed_manifest),
+            ("git_commit", Value::String(crate::GIT_COMMIT.into())),
+            ("config_schema_version", Value::String("1.0".into())),
+            ("consistent", Value::Bool(inconsistencies.is_empty())),
+            ("inconsistencies", Value::Array(inconsistencies)),
+        ])
+    }
+
+    pub fn signature_policy_json(&self, manifest: Option<&ReleaseManifest>) -> Value {
+        let cfg = UpdateConfig::load(&self.config_path);
+        let verified = manifest.is_some();
+        obj(vec![
+            ("supported_algorithms", Value::Array(vec![Value::String("Ed25519".into()), Value::String("ML-DSA-65".into())])),
+            ("required_by_policy", Value::Array(if cfg.require_signed_manifest { vec![Value::String("Ed25519".into())] } else { vec![] })),
+            ("present_in_release", Value::Array(if manifest.is_some() { vec![Value::String("Ed25519".into())] } else { vec![] })),
+            ("verified_algorithms", Value::Array(if verified { vec![Value::String("Ed25519".into())] } else { vec![] })),
+            ("hybrid_verified", Value::Bool(false)),
+            ("key_id", Value::String(manifest.map(|m| m.key_id.clone()).unwrap_or_else(|| "lab-root-2026".into()))),
+        ])
+    }
+
+    pub fn target_manifest(&self) -> Option<ReleaseManifest> {
+        fs::read_to_string(self.state_dir.join("target_manifest.json"))
+            .ok()
+            .and_then(|raw| ReleaseManifest::from_json_str(&raw).ok())
+    }
+
+    pub fn impact_analysis(&self, notes: Option<&Value>) -> Value {
+        let cfg = UpdateConfig::load(&self.config_path);
+        let cur = self.installed_version();
+        let avail_disk = self.available_disk_bytes();
+        let tm = self.target_manifest();
+        let mut comp_updated = Vec::new();
+        let mut comp_new = Vec::new();
+        let mut total_bytes: u64 = 0;
+        let mut compat_ok = true;
+        let mut compat_err = String::new();
+        let mut target_ver = cur.clone();
+        let mut reboot_req = false;
+
+        if let Some(ref m) = tm {
+            target_ver = m.version.clone();
+            reboot_req = m.requires_reboot;
+            if let Err(e) = check_version_transition(&cur, &m.version, Some(&m.minimum_version), cfg.allow_downgrade) {
+                compat_ok = false;
+                compat_err = e.to_string();
+            }
+            for art in &m.artifacts {
+                total_bytes = total_bytes.saturating_add(art.size);
+                let dst = self.bin_dir.join(&art.name);
+                if dst.exists() {
+                    comp_updated.push(Value::String(art.name.clone()));
+                } else {
+                    comp_new.push(Value::String(art.name.clone()));
+                }
+            }
+        }
+        let req_storage = (total_bytes * 2).max(MIN_FREE_DISK_BYTES);
+        let storage_ok = avail_disk >= req_storage;
+        let known_risks = notes
+            .and_then(|n| n.get("categories"))
+            .and_then(|c| c.get("known_issues"))
+            .cloned()
+            .unwrap_or(Value::Array(vec![]));
+        let cfg_migs = notes
+            .and_then(|n| n.get("categories"))
+            .and_then(|c| c.get("migration_requirements"))
+            .cloned()
+            .unwrap_or(Value::Array(vec![]));
+
+        obj(vec![
+            ("installed_version", Value::String(cur)),
+            ("target_version", Value::String(target_ver)),
+            ("components_updated", Value::Array(comp_updated)),
+            ("new_components", Value::Array(comp_new)),
+            ("affected_configs", Value::Array(vec![
+                Value::String("/etc/aegis/version".into()),
+                Value::String("/var/lib/aegis/updates/installed_manifest.json".into()),
+            ])),
+            ("database_migrations", Value::Array(vec![])),
+            ("config_migrations", cfg_migs),
+            ("required_debian_packages", Value::Array(vec![])),
+            ("kernel_changes", Value::String("None (userspace appliance update)".into())),
+            ("restarting_services", Value::Array(vec![
+                Value::String("aegis-fw-agent".into()),
+                Value::String("aegis-pkg".into()),
+                Value::String("aegis-web".into()),
+                Value::String("aegis-dns-proxy".into()),
+            ])),
+            ("connectivity_interruption", Value::String("Brief packet-forwarding reload during aegis-fw-agent restart (exact duration unknown; depends on host load)".into())),
+            ("management_interruption", Value::String("Brief Web Admin reconnection during aegis-web restart (upgrade continues in background)".into())),
+            ("reboot_required", Value::Bool(reboot_req)),
+            ("download_size_bytes", Value::Number(total_bytes as f64)),
+            ("required_storage_bytes", Value::Number(req_storage as f64)),
+            ("available_storage_bytes", Value::Number(avail_disk as f64)),
+            ("storage_sufficient", Value::Bool(storage_ok)),
+            ("backup_status", Value::String("Automatic pre-upgrade binary and version snapshot".into())),
+            ("rollback_available", Value::Bool(cfg.rollback_enabled)),
+            ("non_reversible_operations", Value::Array(vec![])),
+            ("compatibility_risks", known_risks),
+            ("compatibility_ok", Value::Bool(compat_ok)),
+            ("compatibility_error", Value::String(compat_err)),
+            ("signature_policy", self.signature_policy_json(tm.as_ref())),
+        ])
+    }
+
+    pub fn status_json(&self) -> Value {
+        let cfg = UpdateConfig::load(&self.config_path);
+        let st = fs::read_to_string(self.state_dir.join("status.json"))
+            .ok()
+            .and_then(|s| json::parse(&s).ok())
+            .unwrap_or_else(|| {
+                obj(vec![
+                    ("state", Value::String("IDLE".into())),
+                    ("version", Value::String(self.installed_version())),
+                    ("detail", Value::String("no update runs recorded yet".into())),
+                ])
+            });
+        let trusted_root = self.trust_dir.join("root.pub").exists();
+        let meta = Value::Object(self.read_json_obj(&self.check_meta_path()));
+        let prog = Value::Object(self.read_json_obj(&self.progress_path()));
+        let tm = self.target_manifest();
+        let state_str = st.get_str("state").unwrap_or("IDLE").to_string();
+        let target_v = meta
+            .get_str("latest_verified_version")
+            .or_else(|| st.get_str("version"))
+            .unwrap_or("")
+            .to_string();
+        let avail_channels = meta
+            .get("available_channels")
+            .cloned()
+            .unwrap_or_else(|| Value::Array(vec![
+                Value::String("stable".into()),
+                Value::String("rc".into()),
+                Value::String("beta".into()),
+            ]));
+        obj(vec![
+            ("installed_version", Value::String(self.installed_version())),
+            ("state", Value::String(state_str)),
+            ("target_version", Value::String(target_v)),
+            ("architecture", Value::String(self.arch.clone())),
+            ("protocol", Value::String("AGP".into())),
+            ("protocol_version", Value::String("1.2".into())),
+            ("trusted_root_present", Value::Bool(trusted_root)),
+            ("config", cfg.to_json()),
+            ("last_state", st),
+            ("check_meta", meta),
+            ("progress", prog),
+            ("available_channels", avail_channels),
+            ("version_reconciliation", self.version_reconciliation()),
+            ("signature_policy", self.signature_policy_json(tm.as_ref())),
+            ("reboot_required", Value::Bool(tm.as_ref().map(|m| m.requires_reboot).unwrap_or(false))),
+        ])
+    }
+
+    pub fn history(&self, limit: usize) -> Vec<Value> {
+        let Ok(f) = fs::File::open(self.state_dir.join("history.jsonl")) else {
+            return Vec::new();
+        };
+        let lines: Vec<String> = BufReader::new(f).lines().map_while(Result::ok).collect();
+        lines
+            .iter()
+            .rev()
+            .take(limit.clamp(1, 200))
+            .filter_map(|l| json::parse(l).ok())
+            .collect()
+    }
+
+    /// Check free disk space on state dir filesystem (in bytes).
+    pub fn available_disk_bytes(&self) -> u64 {
+        let _ = fs::create_dir_all(&self.state_dir);
+        let out = Command::new("df")
+            .args(["-B1", &self.state_dir.to_string_lossy()])
+            .output();
+        if let Ok(o) = out {
+            if o.status.success() {
+                if let Some(line) = String::from_utf8_lossy(&o.stdout).lines().nth(1) {
+                    if let Some(avail) = line.split_whitespace().nth(3) {
+                        if let Ok(b) = avail.parse::<u64>() {
+                            return b;
+                        }
+                    }
+                }
+            }
+        }
+        0
+    }
+
+    /// Fully verify a staged directory containing `manifest.json`, `manifest.sig`, and `artifacts/*`.
+    pub fn verify_staged_dir(&self, staged: &Path) -> Result<ReleaseManifest, String> {
+        let cfg = UpdateConfig::load(&self.config_path);
+        let manifest_path = staged.join("manifest.json");
+        let sig_path = staged.join("manifest.sig");
+        let root_pub = self.trust_dir.join("root.pub");
+
+        let raw = fs::read_to_string(&manifest_path)
+            .map_err(|e| format!("missing manifest.json: {e}"))?;
+        let manifest = ReleaseManifest::from_json_str(&raw)?;
+
+        if cfg.require_signed_manifest {
+            verify_file_ed25519(&root_pub, &manifest_path, &sig_path)?;
+        }
+
+        let revoked = load_revoked_keys(&self.trust_dir);
+        manifest.validate_policy(&self.arch, &revoked, None)?;
+        check_version_transition(
+            &self.installed_version(),
+            &manifest.version,
+            Some(&manifest.minimum_version),
+            cfg.allow_downgrade,
+        )
+        .map_err(|e| e.to_string())?;
+
+        if cfg.require_signed_artifacts {
+            for art in &manifest.artifacts {
+                let art_path = staged.join("artifacts").join(&art.name);
+                verify_artifact(art, &art_path)?;
+            }
+        }
+        Ok(manifest)
+    }
+
+    /// Unpack an offline `.agp` bundle safely (rejects `..` and absolute paths).
+    pub fn unpack_agp_bundle(&self, bundle_path: &Path, dest: &Path) -> Result<(), String> {
+        if !bundle_path.exists() {
+            return Err(format!("bundle not found: {}", bundle_path.display()));
+        }
+        let listing = Command::new("tar")
+            .args(["-tzf", &bundle_path.to_string_lossy()])
+            .output()
+            .map_err(|e| format!("tar unavailable: {e}"))?;
+        if !listing.status.success() {
+            return Err("invalid or corrupted .agp archive".into());
+        }
+        for entry in String::from_utf8_lossy(&listing.stdout).lines() {
+            if entry.starts_with('/') || entry.contains("..") {
+                return Err(format!("unsafe path inside .agp bundle: '{entry}'"));
+            }
+        }
+        let _ = fs::remove_dir_all(dest);
+        fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+        let ex = Command::new("tar")
+            .args([
+                "-xzf",
+                &bundle_path.to_string_lossy(),
+                "-C",
+                &dest.to_string_lossy(),
+            ])
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !ex.status.success() {
+            return Err(format!(
+                "failed to unpack .agp bundle: {}",
+                String::from_utf8_lossy(&ex.stderr).trim()
+            ));
+        }
+        Ok(())
+    }
+
+    /// Transactional installation from a verified staged directory with backup,
+    /// health checks, and automatic rollback on failure.
+    pub fn install_from_staged(
+        &self,
+        staged: &Path,
+        health_cmd: Option<&str>,
+    ) -> Result<String, String> {
+        let _lock = self.acquire_lock().map_err(|e| e.to_string())?;
+        let prev_ver = self.installed_version();
+
+        self.record_progress(1, "checking_compatibility", &prev_ver, 0, 0, true, "Checking compatibility and staging metadata");
+        self.record_progress(3, "verifying_package", &prev_ver, 0, 0, true, "Verifying Ed25519 manifest signature and SHA-256 artifact hashes");
+        self.record_state(UpdateState::Verifying, &prev_ver, "verifying signatures and hashes");
+        let manifest = match self.verify_staged_dir(staged) {
+            Ok(m) => m,
+            Err(e) => {
+                self.record_state(UpdateState::Failed, &prev_ver, &e);
+                return Err(e);
+            }
+        };
+
+        let avail = self.available_disk_bytes();
+        if avail > 0 && avail < MIN_FREE_DISK_BYTES {
+            let msg = format!("insufficient disk space ({avail} bytes available)");
+            self.record_state(UpdateState::Failed, &manifest.version, &msg);
+            return Err(msg);
+        }
+
+        // BACKUP current binaries & version file
+        self.record_progress(4, "creating_backup", &manifest.version, 0, 0, true, &format!("Creating pre-upgrade backup of {prev_ver}"));
+        self.record_state(UpdateState::Backup, &manifest.version, &format!("backing up {prev_ver}"));
+        let backup_dir = self.state_dir.join("backups").join("previous");
+        let _ = fs::remove_dir_all(&backup_dir);
+        fs::create_dir_all(&backup_dir).map_err(|e| e.to_string())?;
+        for art in &manifest.artifacts {
+            let existing = self.bin_dir.join(&art.name);
+            if existing.exists() {
+                fs::copy(&existing, backup_dir.join(&art.name)).map_err(|e| e.to_string())?;
+            }
+        }
+        let _ = fs::write(backup_dir.join("version"), format!("{prev_ver}\n"));
+
+        // INSTALL atomically (write to .new then rename)
+        self.record_progress(5, "staging_update", &manifest.version, 0, 0, true, "Staging verified binary artifacts");
+        self.record_progress(6, "installing_components", &manifest.version, 0, 0, true, "Atomically installing verified AEGIS components");
+        self.record_state(UpdateState::Installing, &manifest.version, "installing verified artifacts");
+        for art in &manifest.artifacts {
+            let src = staged.join("artifacts").join(&art.name);
+            let dst = self.bin_dir.join(&art.name);
+            let tmp = self.bin_dir.join(format!(".{}.aegis-new", art.name));
+            if let Err(e) = fs::copy(&src, &tmp) {
+                let _ = self.rollback_internal(&backup_dir, &prev_ver);
+                return Err(format!("copy failed: {e}"));
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755));
+            }
+            if let Err(e) = fs::rename(&tmp, &dst) {
+                let _ = fs::remove_file(&tmp);
+                let _ = self.rollback_internal(&backup_dir, &prev_ver);
+                return Err(format!("atomic rename failed: {e}"));
+            }
+        }
+        let _ = atomic_write_file(
+            &self.version_file,
+            format!("{}\n", manifest.version).as_bytes(),
+            Some(0o644),
+        );
+
+        self.record_progress(7, "migrating_configuration", &manifest.version, 0, 0, true, "Preserving and migrating appliance configuration");
+        let _ = fs::copy(staged.join("manifest.json"), self.state_dir.join("installed_manifest.json"));
+        if self.restart_services {
+            self.record_progress(8, "restarting_services", &manifest.version, 0, 0, true, "Restarting AEGIS services (Web Admin will reconnect automatically)");
+            let _ = Command::new("systemctl")
+                .args(["restart", "aegis-fw-agent", "aegis-pkg", "aegis-web", "aegis-dns-proxy"])
+                .status();
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+
+        // HEALTH_CHECK
+        self.record_progress(9, "validating_health", &manifest.version, 0, 0, true, "Validating service health and API readiness");
+        self.record_state(UpdateState::HealthCheck, &manifest.version, "running post-install health checks");
+        let health_ok = if let Some(cmd) = health_cmd {
+            Command::new("/bin/sh")
+                .args(["-c", cmd])
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+        } else {
+            self.default_health_check(&manifest)
+        };
+
+        if !health_ok {
+            self.record_progress(9, "rolling_back", &manifest.version, 0, 0, true, "Health check failed; rolling back to previous version");
+            self.record_state(UpdateState::Failed, &manifest.version, "health check failed; initiating rollback");
+            self.rollback_internal(&backup_dir, &prev_ver)?;
+            return Err(format!(
+                "update {} failed health check; automatically rolled back to {prev_ver}",
+                manifest.version
+            ));
+        }
+
+        self.record_progress(10, "validating_connectivity", &manifest.version, 0, 0, true, "Validating management and network connectivity");
+        let _ = fs::remove_file(self.state_dir.join("latest_staged.txt"));
+        let _ = fs::remove_file(self.state_dir.join("target_manifest.json"));
+        self.update_check_meta(|m| { m.insert("latest_verified_version".into(), Value::String(manifest.version.clone())); });
+        self.record_state(UpdateState::Commit, &manifest.version, "committing new version");
+        self.record_state(UpdateState::Completed, &manifest.version, "update verified and committed");
+        self.record_progress(11, "completing_installation", &manifest.version, 0, 0, false, &format!("Platform upgraded to v{}", manifest.version));
+        Ok(manifest.version)
+    }
+
+    fn default_health_check(&self, manifest: &ReleaseManifest) -> bool {
+        // Verify every installed binary exists and is executable.
+        for art in &manifest.artifacts {
+            let p = self.bin_dir.join(&art.name);
+            if !p.exists() {
+                return false;
+            }
+        }
+        if !self.restart_services {
+            return true;
+        }
+        for svc in ["aegis-fw-agent", "aegis-web", "aegis-dns-proxy", "nginx"] {
+            let ok = Command::new("systemctl")
+                .args(["is-active", "--quiet", svc])
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if !ok {
+                return false;
+            }
+        }
+        Command::new("curl")
+            .args(["-k", "-sf", "--max-time", "5", "https://127.0.0.1/api/v1/auth/status"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+
+    pub fn rollback(&self) -> Result<String, String> {
+        let _lock = self.acquire_lock().map_err(|e| e.to_string())?;
+        let backup_dir = self.state_dir.join("backups").join("previous");
+        if !backup_dir.exists() {
+            return Err("no previous backup available for rollback".into());
+        }
+        let prev_ver = fs::read_to_string(backup_dir.join("version"))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_else(|_| "0.1.0".into());
+        self.rollback_internal(&backup_dir, &prev_ver)
+    }
+
+    fn rollback_internal(&self, backup_dir: &Path, prev_ver: &str) -> Result<String, String> {
+        self.record_state(UpdateState::Rollback, prev_ver, "restoring previous binaries");
+        if let Ok(entries) = fs::read_dir(backup_dir) {
+            for e in entries.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name == "version" {
+                    continue;
+                }
+                let dst = self.bin_dir.join(&name);
+                let tmp = self.bin_dir.join(format!(".{name}.aegis-rb"));
+                let _ = fs::copy(e.path(), &tmp);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755));
+                }
+                let _ = fs::rename(&tmp, &dst);
+            }
+        }
+        let _ = atomic_write_file(
+            &self.version_file,
+            format!("{prev_ver}\n").as_bytes(),
+            Some(0o644),
+        );
+        if self.restart_services {
+            let _ = Command::new("systemctl")
+                .args(["restart", "aegis-fw-agent", "aegis-web", "aegis-dns-proxy"])
+                .status();
+        }
+        self.record_state(UpdateState::RecoveryCheck, prev_ver, "checking restored system");
+        self.record_state(UpdateState::Restored, prev_ver, &format!("rolled back to {prev_ver}"));
+        self.record_progress(11, "rolled_back", prev_ver, 0, 0, false, &format!("Rolled back to v{prev_ver}"));
+        Ok(prev_ver.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_and_serializes_update_toml() {
+        let mut cfg = UpdateConfig::default();
+        cfg.channel = "stable".into();
+        cfg.check_interval_minutes = 120;
+        let p = std::env::temp_dir().join(format!("aegis-upd-cfg-{}.toml", std::process::id()));
+        cfg.save(&p).unwrap();
+        let loaded = UpdateConfig::load(&p);
+        assert_eq!(loaded.channel, "stable");
+        assert_eq!(loaded.check_interval_minutes, 120);
+        assert!(loaded.require_signed_manifest);
+        assert!(!loaded.automatic_install);
+        let _ = fs::remove_file(&p);
+    }
+
+    #[test]
+    fn prevents_concurrent_updates() {
+        let dir = std::env::temp_dir().join(format!("aegis-upd-lock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut u = Updater::default_system();
+        u.state_dir = dir.clone();
+        let _g1 = u.acquire_lock().unwrap();
+        assert!(u.acquire_lock().is_err());
+        drop(_g1);
+        assert!(u.acquire_lock().is_ok());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

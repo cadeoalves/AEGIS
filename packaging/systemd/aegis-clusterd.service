@@ -1,0 +1,26 @@
+[Unit]
+Description=AEGIS High Availability Cluster Daemon (AGP v1.1)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Slice=aegis-control.slice
+Type=simple
+User=aegis
+Group=aegis
+Environment=AEGIS_CLUSTER_BIND=127.0.0.1:8095
+Environment=AEGIS_CLUSTER_STATE=/var/lib/aegis/cluster/state.json
+Environment=AEGIS_CLUSTER_CERTS=/var/lib/aegis/cluster/certs
+Environment=AEGIS_NODE_ID=fw-01
+Environment=AEGIS_CLUSTER_ROLE=firewall
+ExecStart=/usr/local/bin/aegis-clusterd
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/aegis/cluster
+
+[Install]
+WantedBy=multi-user.target

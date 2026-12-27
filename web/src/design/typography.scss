@@ -1,0 +1,29 @@
+/* Corporate Typography & Accessibility Focus */
+*, *::before, *::after { box-sizing: border-box; }
+html, body, #app { margin: 0; padding: 0; min-height: 100%; width: 100%; }
+body {
+  font-family: var(--im-font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--im-ink-body);
+  background: var(--im-page);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--im-font-display);
+  color: var(--im-ink-heading);
+  letter-spacing: -0.015em;
+  margin-top: 0;
+}
+.mono, code, pre, td.num, .metric-val {
+  font-variant-numeric: tabular-nums;
+}
+code, pre, .mono { font-family: var(--im-font-mono); }
+button, input, select, textarea { font-family: inherit; font-size: inherit; }
+a { color: var(--im-primary); text-decoration: none; }
+a:hover { text-decoration: underline; }
+:focus-visible {
+  outline: 2px solid var(--im-primary);
+  outline-offset: 2px;
+}

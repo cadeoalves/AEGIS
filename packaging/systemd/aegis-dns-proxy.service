@@ -1,0 +1,27 @@
+[Unit]
+Description=AEGIS DNS Intelligence UDP Proxy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Slice=aegis-dataplane.slice
+Type=simple
+User=aegis
+Group=aegis
+Environment=AEGIS_DNS_BIND=127.0.0.1:5353
+Environment=AEGIS_DNS_UPSTREAMS=1.1.1.1:53,9.9.9.9:53
+Environment=AEGIS_DNS_STATS_FILE=/var/lib/aegis/dns-live-stats.json
+Environment=AEGIS_DNS_RULES_FILE=/var/lib/aegis/dns-rules.json
+ExecStart=/usr/local/bin/aegis-dns-proxy
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/aegis
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target

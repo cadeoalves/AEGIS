@@ -1,0 +1,34 @@
+[Unit]
+Description=AEGIS Firewall Control Plane (Unprivileged)
+After=network-online.target aegis-fw-agent.service
+Wants=network-online.target
+
+[Service]
+Slice=aegis-control.slice
+Type=simple
+User=aegis
+Group=aegis
+Environment=AEGIS_BIND=127.0.0.1:8080
+Environment=AEGIS_DATA_DIR=/var/lib/aegis
+Environment=AEGIS_FW_SOCKET=/run/aegis/fw-agent.sock
+Environment=AEGIS_DNS_STATS_FILE=/var/lib/aegis/dns-live-stats.json
+Environment=AEGIS_HTTPS_COOKIE=1
+Environment=AEGIS_ENABLE_NFT_APPLY=0
+ExecStart=/usr/local/bin/aegis
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ReadWritePaths=/var/lib/aegis /run/aegis
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target
