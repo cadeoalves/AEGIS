@@ -1,14 +1,14 @@
 {
-  "version": "0.9.1-rc.3",
-  "latest_version": "0.9.1-rc.3",
+  "version": "0.9.1-rc.4",
+  "latest_version": "0.9.1-rc.4",
   "channel": "rc",
   "architecture": "amd64",
-  "published_at": 1798410115,
-  "expires_at": 1801002115,
-  "commit": "fc428a3",
+  "published_at": 1798411653,
+  "expires_at": 1801003653,
+  "commit": "d0d6653",
   "minimum_version": "0.6.0",
   "requires_reboot": false,
-  "manifest_url": "/releases/0.9.1-rc.3/manifest.json",
-  "signature_url": "/releases/0.9.1-rc.3/manifest.sig",
-  "release_notes": "AEGIS v0.9.1-rc.3: Adds Debian root console password configuration during interactive/unattended installation (blank = same as Web Admin password), validated end-to-end on Proxmox VM 114."
+  "manifest_url": "/releases/0.9.1-rc.4/manifest.json",
+  "signature_url": "/releases/0.9.1-rc.4/manifest.sig",
+  "release_notes": "AEGIS v0.9.1-rc.4 (AGP Update): Complete Network Management & Routing Control Plane (Interfaces edit/enable/disable/IPv4/IPv6/MTU/roles, Gateways CRUD + TCP/ICMP/HTTP health monitor, Static Routes + Kernel table, Multi-WAN failover/load-balance, rollback) + aegis-fw-agent.service ReadWritePaths fix."
 }
