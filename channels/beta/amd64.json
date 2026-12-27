@@ -1,14 +1,14 @@
 {
-  "version": "0.9.1-rc.1",
-  "latest_version": "0.9.1-rc.1",
+  "version": "0.9.1-rc.2",
+  "latest_version": "0.9.1-rc.2",
   "channel": "beta",
   "architecture": "amd64",
-  "published_at": 1798404061,
-  "expires_at": 1800996061,
-  "commit": "da17e4c",
+  "published_at": 1798408737,
+  "expires_at": 1801000737,
+  "commit": "f63a922",
   "minimum_version": "0.6.0",
   "requires_reboot": false,
-  "manifest_url": "/releases/0.9.1-rc.1/manifest.json",
-  "signature_url": "/releases/0.9.1-rc.1/manifest.sig",
-  "release_notes": "AEGIS 0.9.1-rc.1 (Phase 22 Stabilization): Green GitHub Actions CI, hardened signing key custody, community/security/compatibility/privacy documentation, and verified AGP/ISO supply chain."
+  "manifest_url": "/releases/0.9.1-rc.2/manifest.json",
+  "signature_url": "/releases/0.9.1-rc.2/manifest.sig",
+  "release_notes": "AEGIS 0.9.1-rc.2 (P0 Installer Remediation): Fixes live ISO boot-to-installer (aegis-live-boot.service + getty@tty1 conflict), includes squashfs-tools/grub2-common/ifupdown/isc-dhcp-client, writes /etc/fstab, enables networking.service, and is validated end-to-end on Proxmox VM 114."
 }

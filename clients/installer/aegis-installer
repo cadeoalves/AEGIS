@@ -28,8 +28,11 @@ def run(cmd, check=True, capture=True):
     return subprocess.run(cmd, check=check, text=True, capture_output=capture)
 
 
+FORCE_TEXT = False
+
+
 def has_dialog():
-    return shutil.which("dialog") is not None and sys.stdin.isatty() and sys.stdout.isatty()
+    return (not FORCE_TEXT) and shutil.which("dialog") is not None and sys.stdin.isatty() and sys.stdout.isatty()
 
 
 def dlg_menu(title, prompt, items):
@@ -192,6 +195,14 @@ def perform_install(cfg, dry_run=False):
     run(["unsquashfs", "-f", "-d", str(tgt), str(sq)])
 
     print("[3/6] Applying network, hostname & localization...")
+    fs_type = cfg.get("filesystem", "ext4")
+    root_uuid = subprocess.check_output(["blkid", "-s", "UUID", "-o", "value", p_root], text=True).strip()
+    efi_uuid = subprocess.check_output(["blkid", "-s", "UUID", "-o", "value", p_efi], text=True).strip()
+    fstab_lines = [
+        f"UUID={root_uuid} / {fs_type} errors=remount-ro 0 1" if fs_type == "ext4" else f"UUID={root_uuid} / {fs_type} defaults 0 1",
+        f"UUID={efi_uuid} /boot/efi vfat umask=0077 0 1",
+    ]
+    (tgt / "etc/fstab").write_text("\n".join(fstab_lines) + "\n")
     (tgt / "etc/hostname").write_text(cfg["hostname"] + "\n")
     net_lines = [
         "auto lo",
@@ -251,6 +262,26 @@ def perform_install(cfg, dry_run=False):
         "update_channel": cfg.get("update_channel", "beta"),
     }
     (tgt / "etc/aegis/installer-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    # Ensure the installed OS enables firewall/web services and never launches the live installer
+    run(["chroot", str(tgt), "systemctl", "disable", "aegis-live-boot.service"], check=False)
+    run(["chroot", str(tgt), "systemctl", "enable", "networking.service", "aegis-fw-agent.service", "aegis-web.service", "nginx.service"], check=False)
+    for unit_p in (tgt / "etc/systemd/system/aegis-live-boot.service", tgt / "etc/systemd/system/multi-user.target.wants/aegis-live-boot.service"):
+        if unit_p.exists():
+            unit_p.unlink()
+    (tgt / "var/lib/aegis/tls").mkdir(parents=True, exist_ok=True)
+    lan_ip_only = cfg["lan_cidr"].split("/")[0]
+    run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "365",
+         "-keyout", str(tgt / "var/lib/aegis/tls/server.key"),
+         "-out", str(tgt / "var/lib/aegis/tls/server.crt"),
+         "-subj", f"/CN={cfg['hostname']}/O=AEGIS Firewall",
+         "-addext", f"subjectAltName=IP:{lan_ip_only},DNS:{cfg['hostname']}"], check=False)
+    (tgt / "etc/nginx/sites-enabled/default").unlink(missing_ok=True)
+    (tgt / "etc/nginx/sites-enabled/aegis.conf").write_text(
+        "server {\n  listen 80;\n  return 301 https://$host$request_uri;\n}\n"
+        "server {\n  listen 443 ssl;\n  ssl_certificate /var/lib/aegis/tls/server.crt;\n"
+        "  ssl_certificate_key /var/lib/aegis/tls/server.key;\n"
+        "  location / { proxy_pass http://127.0.0.1:8080; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-Proto https; }\n}\n"
+    )
     run(["chroot", str(tgt), "chown", "-R", "aegis:aegis", "/var/lib/aegis"])
 
     print("[6/6] Installing GRUB (UEFI + BIOS)...")
@@ -258,7 +289,7 @@ def perform_install(cfg, dry_run=False):
         run(["mount", "--bind", f"/{d}", str(tgt / d)])
     run(["chroot", str(tgt), "grub-install", "--target=i386-pc", disk], check=False)
     run(["chroot", str(tgt), "grub-install", "--target=x86_64-efi", "--efi-directory=/boot/efi", "--bootloader-id=AEGIS", "--removable"], check=False)
-    run(["chroot", str(tgt), "update-grub"])
+    run(["chroot", str(tgt), "grub-mkconfig", "-o", "/boot/grub/grub.cfg"])
     for d in ("run", "sys", "proc", "dev"):
         run(["umount", str(tgt / d)], check=False)
     run(["umount", str(tgt / "boot/efi")], check=False)
@@ -336,11 +367,14 @@ def interactive_wizard(manual_mode=False):
 
 
 def main():
+    global FORCE_TEXT
     ap = argparse.ArgumentParser(description="AEGIS Professional Interactive Installer")
     ap.add_argument("--manual", action="store_true", help="Open manual partitioning before guided setup")
+    ap.add_argument("--text", action="store_true", help="Use plain text/serial interactive mode")
     ap.add_argument("--unattended", help="Path to unattended JSON provisioning profile")
     ap.add_argument("--dry-run", action="store_true", help="Validate unattended profile without writing disk")
     args = ap.parse_args()
+    FORCE_TEXT = args.text
     if args.unattended:
         cfg = json.loads(pathlib.Path(args.unattended).read_text())
         perform_install(cfg, dry_run=args.dry_run)

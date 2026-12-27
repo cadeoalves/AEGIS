@@ -3,7 +3,7 @@ set -euo pipefail
 
 VER="${1:-0.9.0-rc.2}"
 BIN_DIR="${2:-/opt/projects/aegis/dist/bin-090-rc2}"
-PUB_KEY="${3:-/tmp/aegis-public-signing-key/root.pub}"
+PUB_KEY="${3:-/opt/projects/.aegis-keys/public/root.pub}"
 OUT_ISO="${4:-/opt/projects/aegis/dist/AEGIS-${VER}-amd64.iso}"
 WORK="/tmp/aegis-iso-work"
 
@@ -16,7 +16,7 @@ apt-get install -y -qq --no-install-recommends \
   debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools ca-certificates
 
 debootstrap --arch=amd64 --variant=minbase \
-  --include=linux-image-amd64,live-boot,systemd-sysv,nftables,unbound,dnsmasq,chrony,wireguard-tools,curl,argon2,openssl,nginx,iproute2,parted,dosfstools,e2fsprogs,grub-pc-bin,grub-efi-amd64-bin,ca-certificates,sudo,locales,kbd,dialog,python3,fdisk \
+  --include=linux-image-amd64,live-boot,systemd-sysv,ifupdown,isc-dhcp-client,nftables,unbound,dnsmasq,chrony,wireguard-tools,curl,argon2,openssl,nginx,iproute2,parted,dosfstools,e2fsprogs,grub2-common,grub-pc-bin,grub-efi-amd64-bin,ca-certificates,sudo,locales,kbd,dialog,python3,fdisk,squashfs-tools \
   trixie "$WORK/rootfs" http://deb.debian.org/debian
 
 # Clean apt caches inside rootfs
@@ -67,12 +67,14 @@ chroot "$WORK/rootfs" bash -c "
   id -u aegis >/dev/null 2>&1 || useradd --system --home /var/lib/aegis --shell /usr/sbin/nologin aegis
   mkdir -p /var/lib/aegis/firewall /var/lib/aegis/backups /var/lib/aegis/active_defense /var/lib/aegis/adaptive_defense /var/lib/aegis/endpoint_guardian /var/lib/aegis/omnidefense /var/lib/aegis/updates
   chown -R aegis:aegis /var/lib/aegis
-  systemctl enable aegis-fw-agent.service aegis-web.service nginx.service || true
+  systemctl disable aegis-fw-agent.service aegis-web.service nginx.service unbound.service dnsmasq.service chrony.service 2>/dev/null || true
+  systemctl enable aegis-live-boot.service || true
 "
 
 # Install AEGIS Professional Interactive Installer, Rescue & Firstboot Console
 mkdir -p "$WORK/rootfs/usr/local/sbin"
 cp -f /opt/projects/aegis/clients/installer/aegis-installer "$WORK/rootfs/usr/local/sbin/aegis-installer"
+cp -f /opt/projects/aegis/clients/installer/aegis-live-entrypoint "$WORK/rootfs/usr/local/sbin/aegis-live-entrypoint"
 cp -f /opt/projects/aegis/clients/installer/aegis-rescue "$WORK/rootfs/usr/local/sbin/aegis-rescue"
 cp -f /opt/projects/aegis/clients/installer/aegis-firstboot "$WORK/rootfs/usr/local/sbin/aegis-firstboot"
 chmod 755 "$WORK/rootfs/usr/local/sbin/aegis-"*
@@ -89,13 +91,18 @@ cat <<EOF > "$WORK/iso/boot/grub/grub.cfg"
 set timeout=10
 set default=0
 
-menuentry "AEGIS ${VER} — Interactive Installer (Text / Dialog)" {
-    linux /live/vmlinuz boot=live components quiet
+menuentry "AEGIS ${VER} — Interactive Installer (Guided Dialog)" {
+    linux /live/vmlinuz boot=live components quiet loglevel=3 systemd.show_status=false aegis.mode=interactive
+    initrd /live/initrd.img
+}
+
+menuentry "AEGIS ${VER} — Text / Serial Console Installer" {
+    linux /live/vmlinuz boot=live components quiet loglevel=3 systemd.show_status=false aegis.mode=text console=tty0 console=ttyS0,115200n8
     initrd /live/initrd.img
 }
 
 menuentry "AEGIS ${VER} — Advanced / Manual Partitioning Mode" {
-    linux /live/vmlinuz boot=live components aegis.mode=manual
+    linux /live/vmlinuz boot=live components quiet loglevel=3 systemd.show_status=false aegis.mode=manual
     initrd /live/initrd.img
 }
 

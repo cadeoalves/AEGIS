@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -uo pipefail
+export TERM="${TERM:-linux}"
+LOG="/var/log/aegis-installer.log"
+MODE="interactive"
+for arg in $(cat /proc/cmdline 2>/dev/null || true); do
+  case "$arg" in
+    aegis.mode=*) MODE="${arg#aegis.mode=}" ;;
+  esac
+done
+
+while true; do
+  clear
+  case "$MODE" in
+    rescue)
+      /usr/local/sbin/aegis-rescue
+      RC=$?
+      ;;
+    manual)
+      /usr/local/sbin/aegis-installer --manual 2>>"$LOG"
+      RC=$?
+      ;;
+    text)
+      /usr/local/sbin/aegis-installer --text 2>>"$LOG"
+      RC=$?
+      ;;
+    *)
+      /usr/local/sbin/aegis-installer 2>>"$LOG"
+      RC=$?
+      ;;
+  esac
+
+  if [ "$RC" -eq 0 ]; then
+    echo ""
+    read -rp "Press Enter to reboot (or type 'shell' for diagnostics): " ANS || true
+    if [ "${ANS:-}" = "shell" ]; then
+      /bin/bash
+    else
+      systemctl reboot
+    fi
+  else
+    echo ""
+    echo "======================================================"
+    echo "  AEGIS Installer exited with code $RC"
+    echo "======================================================"
+    tail -n 15 "$LOG" 2>/dev/null || true
+    echo ""
+    echo "  [R] Retry installer   [S] Diagnostic shell   [B] Reboot"
+    read -rp "Choice [R/s/b]: " CH || true
+    case "${CH:-R}" in
+      s|S) /bin/bash ;;
+      b|B) systemctl reboot ;;
+      *) continue ;;
+    esac
+  fi
+done
