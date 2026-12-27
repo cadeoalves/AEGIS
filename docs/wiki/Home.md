@@ -1,8 +1,8 @@
-# AEGIS Wiki
+# Home
 
-Welcome to the official AEGIS open-source documentation (`AGPL-3.0-only`).
+> **Applicable Release:** `v0.9.0-rc.3` (`AGPL-3.0-only`)
 
-- [Installation](../installation/BUILD_FROM_SOURCE.md)
-- [FAQ](../../FAQ.md)
-- [Security & Updates](../../SECURITY.md)
-- [Known Limitations](../../KNOWN_LIMITATIONS.md)
+AEGIS — Intelligent on-premises network security platform (`AGPL-3.0-only`). Current prerelease: `v0.9.0-rc.3`.
+
+---
+[Back to Wiki Home](Home) · [GitHub Repository](https://github.com/cadeoalves/AEGIS) · [Releases](https://github.com/cadeoalves/AEGIS/releases)

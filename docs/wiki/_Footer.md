@@ -1,0 +1,1 @@
+AEGIS (`AGPL-3.0-only`) · [Source](https://github.com/cadeoalves/AEGIS) · [Releases](https://github.com/cadeoalves/AEGIS/releases) · [Docs Portal](https://cadeoalves.github.io/AEGIS/) · [Security](https://github.com/cadeoalves/AEGIS/blob/main/SECURITY.md) · [Issues](https://github.com/cadeoalves/AEGIS/issues)
