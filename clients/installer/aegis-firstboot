@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+VER=$(cat /etc/aegis/version 2>/dev/null || echo "unknown")
+HOST=$(hostname)
+echo "======================================================"
+echo "  AEGIS Firewall Console — v${VER} (${HOST})"
+echo "======================================================"
+ip -br addr show | awk '$1 != "lo" {printf "  %-10s %-8s %s\n", $1, $2, $3}'
+echo "  aegis-web: $(systemctl is-active aegis-web 2>/dev/null || echo inactive)"
+echo "  aegis-fw-agent: $(systemctl is-active aegis-fw-agent 2>/dev/null || echo inactive)"
+echo "  Web Admin: https://<LAN-or-Mgmt-IP>/"
+echo "======================================================"

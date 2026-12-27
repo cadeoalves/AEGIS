@@ -1,0 +1,18 @@
+{
+  "locale": "en-US",
+  "timezone": "UTC",
+  "hostname": "aegis-hw-gw",
+  "target_disk": "/dev/nvme0n1",
+  "filesystem": "ext4",
+  "lan_interface": "enp2s0",
+  "lan_cidr": "10.0.10.1/24",
+  "wan_interface": "enp1s0",
+  "wan_mode": "static",
+  "wan_cidr": "203.0.113.10/29",
+  "wan_gateway": "203.0.113.9",
+  "dhcp_enabled": true,
+  "dhcp_interface": "enp2s0",
+  "admin_username": "admin",
+  "admin_password": "REPLACE_WITH_PROVISIONING_SECRET",
+  "update_channel": "beta"
+}

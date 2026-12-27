@@ -1,14 +1,14 @@
 {
-  "version": "0.9.0-rc.2",
-  "latest_version": "0.9.0-rc.2",
+  "version": "0.9.0-rc.3",
+  "latest_version": "0.9.0-rc.3",
   "channel": "rc",
   "architecture": "amd64",
-  "published_at": 1798400460,
-  "expires_at": 1800992460,
-  "commit": "394bb32",
+  "published_at": 1798402174,
+  "expires_at": 1800994174,
+  "commit": "e3cc379",
   "minimum_version": "0.6.0",
   "requires_reboot": false,
-  "manifest_url": "/releases/0.9.0-rc.2/manifest.json",
-  "signature_url": "/releases/0.9.0-rc.2/manifest.sig",
-  "release_notes": "AEGIS 0.9.0-rc.2 (Public Open-Source Prerelease): Adaptive Threat Defense, GitHub Native Update Provider, MFA enforcement, Endpoint Guardian kernel isolation, and official Debian 13 ISO."
+  "manifest_url": "/releases/0.9.0-rc.3/manifest.json",
+  "signature_url": "/releases/0.9.0-rc.3/manifest.sig",
+  "release_notes": "AEGIS 0.9.0-rc.3: Interactive TUI/Dialog Installer (6 locales, guided/manual storage, WAN/LAN/DHCP, Argon2id admin), Rescue & First-Boot console."
 }

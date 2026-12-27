@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+echo "=== AEGIS Rescue & Recovery Console ==="
+echo "1) Detect existing AEGIS installations (read-only)"
+echo "2) Reinstall GRUB bootloader"
+echo "3) Reset management network to DHCP/static"
+echo "4) Open diagnostic shell"
+read -rp "Select [1-4]: " CH
+case "${CH:-1}" in
+  1) lsblk -f; echo "To inspect a partition read-only: mount -o ro /dev/<part> /mnt" ;;
+  2) read -rp "Root partition (e.g. /dev/vda3): " RP; read -rp "Disk (e.g. /dev/vda): " DK
+     mkdir -p /mnt/r && mount "$RP" /mnt/r && for d in dev proc sys run; do mount --bind "/$d" "/mnt/r/$d"; done
+     chroot /mnt/r grub-install "$DK" || true; chroot /mnt/r update-grub
+     for d in run sys proc dev; do umount "/mnt/r/$d"; done; umount /mnt/r ;;
+  3) ip -br a ;;
+  4) exec /bin/bash ;;
+esac

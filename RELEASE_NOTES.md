@@ -1,3 +1,3 @@
-# AEGIS v0.9.0-rc.2 Release Notes
+# AEGIS v0.9.0-rc.3 Release Notes
 
-First public open-source prerelease under `AGPL-3.0-only`. Includes official Debian 13 AMD64 ISO, GitHub native update provider, Adaptive Threat Defense, Endpoint Guardian `nftables` state machine, MFA login enforcement, and AEGIS Connect Linux `.deb`.
+Public open-source prerelease (`AGPL-3.0-only`) featuring the interactive Debian 13 installer (`aegis-installer`), rescue mode (`aegis-rescue`), first-boot console (`aegis-firstboot`), unattended provisioning examples, and GitHub native update provider.

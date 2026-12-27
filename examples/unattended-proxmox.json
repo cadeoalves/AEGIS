@@ -1,0 +1,16 @@
+{
+  "locale": "en-US",
+  "timezone": "UTC",
+  "hostname": "aegis-proxmox-gw",
+  "target_disk": "/dev/vda",
+  "filesystem": "ext4",
+  "lan_interface": "ens19",
+  "lan_cidr": "192.168.50.1/24",
+  "wan_interface": "ens18",
+  "wan_mode": "dhcp",
+  "dhcp_enabled": true,
+  "dhcp_interface": "ens19",
+  "admin_username": "admin",
+  "admin_password": "REPLACE_WITH_PROVISIONING_SECRET",
+  "update_channel": "beta"
+}
