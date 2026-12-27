@@ -247,6 +247,8 @@ def perform_install(cfg, dry_run=False):
         "mfa_recovery_hashes": [],
     }], indent=2) + "\n")
     os.chmod(users_path, 0o600)
+    root_pw = cfg.get("root_password") or cfg["admin_password"]
+    subprocess.run(["chroot", str(tgt), "chpasswd"], input=f"root:{root_pw}\n", text=True, check=True)
 
     print("[5/6] Writing AEGIS reconciliation summary & DHCP/security defaults...")
     summary = {
@@ -345,6 +347,17 @@ def interactive_wizard(manual_mode=False):
                 break
             print("Password mismatch or < 10 characters.")
 
+        while True:
+            rpw1 = dlg_input(ls["title"], "Debian root console password (min 10 chars, blank = same as admin):", password=True) or ""
+            if not rpw1:
+                root_pw = pw1
+                break
+            rpw2 = dlg_input(ls["title"], "Confirm Debian root console password:", password=True) or ""
+            if len(rpw1) >= 10 and rpw1 == rpw2:
+                root_pw = rpw1
+                break
+            print("Root password mismatch or < 10 characters.")
+
         cfg = {
             "locale": loc, "timezone": tz, "hostname": hostname, "target_disk": disk, "filesystem": fs_type,
             "lan_interface": lan_if, "lan_cidr": lan_cidr,
@@ -352,6 +365,7 @@ def interactive_wizard(manual_mode=False):
             "wan_cidr": wan_cidr, "wan_gateway": wan_gw,
             "dhcp_enabled": dhcp_en, "dhcp_interface": lan_if,
             "admin_username": admin_user, "admin_password": pw1,
+            "root_password": root_pw,
             "update_channel": "beta",
         }
         summary = (
@@ -359,7 +373,7 @@ def interactive_wizard(manual_mode=False):
             f"Hostname: {hostname} | Locale: {loc} | TZ: {tz}\n"
             f"LAN: {lan_if} ({lan_cidr}) | DHCP: {dhcp_en}\n"
             f"WAN: {cfg['wan_interface'] or 'none'} ({wan_mode})\n"
-            f"Admin: {admin_user} (password hidden)\nUpdate Provider: GitHub (cadeoalves/AEGIS, beta)"
+            f"Admin: {admin_user} (password hidden) | Root Console: enabled\nUpdate Provider: GitHub (cadeoalves/AEGIS, beta)"
         )
         if dlg_yesno(ls["title"], f"{summary}\n\n{ls['confirm_wipe']}"):
             perform_install(cfg, dry_run=False)

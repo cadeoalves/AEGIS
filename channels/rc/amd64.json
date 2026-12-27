@@ -1,14 +1,14 @@
 {
-  "version": "0.9.1-rc.2",
-  "latest_version": "0.9.1-rc.2",
+  "version": "0.9.1-rc.3",
+  "latest_version": "0.9.1-rc.3",
   "channel": "rc",
   "architecture": "amd64",
-  "published_at": 1798408737,
-  "expires_at": 1801000737,
-  "commit": "f63a922",
+  "published_at": 1798410115,
+  "expires_at": 1801002115,
+  "commit": "fc428a3",
   "minimum_version": "0.6.0",
   "requires_reboot": false,
-  "manifest_url": "/releases/0.9.1-rc.2/manifest.json",
-  "signature_url": "/releases/0.9.1-rc.2/manifest.sig",
-  "release_notes": "AEGIS 0.9.1-rc.2 (P0 Installer Remediation): Fixes live ISO boot-to-installer (aegis-live-boot.service + getty@tty1 conflict), includes squashfs-tools/grub2-common/ifupdown/isc-dhcp-client, writes /etc/fstab, enables networking.service, and is validated end-to-end on Proxmox VM 114."
+  "manifest_url": "/releases/0.9.1-rc.3/manifest.json",
+  "signature_url": "/releases/0.9.1-rc.3/manifest.sig",
+  "release_notes": "AEGIS v0.9.1-rc.3: Adds Debian root console password configuration during interactive/unattended installation (blank = same as Web Admin password), validated end-to-end on Proxmox VM 114."
 }
