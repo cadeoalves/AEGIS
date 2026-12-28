@@ -1121,6 +1121,21 @@ pub fn handle_connection(mut stream: TcpStream, shared: Arc<Mutex<AppState>>) {
 }
 
 
+fn ensure_ping_installed(cid: &str) {
+    if std::path::Path::new("/usr/bin/ping").exists() || std::path::Path::new("/bin/ping").exists() {
+        return;
+    }
+    let pkg_sock = std::path::PathBuf::from("/run/aegis/pkg-agent.sock");
+    if pkg_sock.exists() {
+        let _ = crate::ipc::call_agent_timeout(&pkg_sock, &obj(vec![
+            ("op", Value::String("apt_ctl".into())),
+            ("action", Value::String("install".into())),
+            ("package", Value::String("iputils-ping".into())),
+            ("correlation_id", Value::String(cid.into())),
+        ]), 90);
+    }
+}
+
 fn classify_pkg_err(e: &str) -> (&'static str, Value) {
     let low = e.to_ascii_lowercase();
     let (status, code) = if low.contains("allowlist") || low.contains("unauthorized") {
@@ -3266,6 +3281,7 @@ fn route_api(
             let tool = b.get_str("tool").unwrap_or("");
             let target = b.get_str("target").unwrap_or("").trim();
             if tool == "ping" {
+                ensure_ping_installed(cid);
                 if let Some(ref sock) = st.fw_socket {
                     if let Ok(r) = crate::ipc::call_agent(sock, &obj(vec![
                         ("op", Value::String("diag_ping".into())),
@@ -5044,6 +5060,39 @@ fn route_api(
             let sev_f = qp("severity");
             ("200 OK", crate::avi::findings_query(page, limit, search.as_deref(), state_f.as_deref(), sev_f.as_deref()))
         }
+        ("POST", "/api/v1/avi/refresh") => {
+            let sess = match require_auth(st, req, true) { Ok(s) => s, Err(e) => return e };
+            if !sess.role.can_manage_users() {
+                return ("403 Forbidden", obj(vec![("error", Value::String("Administrator role required".into()))]));
+            }
+            let tmp_json = std::path::PathBuf::from("/tmp/aegis-debian-tracker.json");
+            let now = crate::auth::now_epoch();
+            let dl = Command::new("curl")
+                .args(["-fsSL", "--max-time", "90", "-o", "/tmp/aegis-debian-tracker.json", "https://security-tracker.debian.org/tracker/data/json"])
+                .output();
+            match dl {
+                Ok(o) if o.status.success() && tmp_json.exists() => {
+                    let script = include_str!("../scripts/avi-import-debian.py");
+                    let script_p = std::path::PathBuf::from("/tmp/aegis-avi-import.py");
+                    let _ = fs::write(&script_p, script);
+                    let imp = Command::new("python3")
+                        .args(["/tmp/aegis-avi-import.py", "/tmp/aegis-debian-tracker.json", "--retrieved-at", &now.to_string(), "--output", "/var/lib/aegis/avi/advisories.json"])
+                        .output();
+                    let _ = fs::remove_file(&tmp_json);
+                    let _ = fs::remove_file(&script_p);
+                    match imp {
+                        Ok(io) if io.status.success() => {
+                            st.audit.record(cid, &sess.username, sess.role.as_str(), "avi_refresh", "debian-tracker", "ok", "imported");
+                            ("200 OK", crate::avi::findings())
+                        }
+                        Ok(io) => ("500 Internal Server Error", obj(vec![("error", Value::String(String::from_utf8_lossy(&io.stderr).trim().to_string()))])),
+                        Err(e) => ("500 Internal Server Error", obj(vec![("error", Value::String(e.to_string()))])),
+                    }
+                }
+                Ok(o) => ("502 Bad Gateway", obj(vec![("error", Value::String(format!("Debian Security Tracker download failed: {}", String::from_utf8_lossy(&o.stderr).trim())))])),
+                Err(e) => ("502 Bad Gateway", obj(vec![("error", Value::String(format!("curl failed: {e}")))])),
+            }
+        }
         ("GET", "/api/v1/avi/remediation-plan") => {
             let sess = match require_auth(st, req, false) { Ok(s) => s, Err(e) => return e };
             if !sess.role.can_read_audit() {
@@ -6687,6 +6736,7 @@ fn route_api(
             let target = b.get_str("target").unwrap_or("").trim();
             let count = b.get_u64("count").unwrap_or(3) as u32;
             let ipv6 = b.get_bool("ipv6").unwrap_or(false);
+            ensure_ping_installed(cid);
             if let Some(ref sock) = st.fw_socket {
                 if let Ok(r) = crate::ipc::call_agent(sock, &obj(vec![
                     ("op", Value::String("diag_ping".into())),

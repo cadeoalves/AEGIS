@@ -16,7 +16,6 @@ pub const ALLOWED_SERVICES: &[(&str, &str, bool)] = &[
     ("aegis-fw-agent", "AEGIS Privileged Firewall IPC Agent", true),
     ("aegis-dns-proxy", "AEGIS DNS Intelligence Proxy", false),
     ("aegis-update-server", "AEGIS AGP Update Server", false),
-    ("aegis-clusterd", "AEGIS Cluster & Continuity Daemon", false),
     ("nftables", "Linux nftables Firewall Engine", true),
     ("nginx", "HTTPS Reverse Proxy", true),
     ("suricata", "Suricata IDS/IPS Engine", false),

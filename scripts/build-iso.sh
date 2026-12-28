@@ -16,7 +16,7 @@ apt-get install -y -qq --no-install-recommends \
   debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools ca-certificates
 
 debootstrap --arch=amd64 --variant=minbase \
-  --include=linux-image-amd64,live-boot,systemd-sysv,ifupdown,isc-dhcp-client,nftables,unbound,dnsmasq,chrony,wireguard-tools,curl,argon2,openssl,nginx,iproute2,iputils-ping,dnsutils,tcpdump,traceroute,ethtool,parted,dosfstools,e2fsprogs,grub2-common,grub-pc-bin,grub-efi-amd64-bin,ca-certificates,sudo,locales,kbd,dialog,python3,fdisk,squashfs-tools \
+  --include=linux-image-amd64,live-boot,systemd-sysv,dbus,ifupdown,isc-dhcp-client,nftables,unbound,dnsmasq,chrony,wireguard-tools,curl,argon2,openssl,nginx,iproute2,iputils-ping,dnsutils,tcpdump,traceroute,ethtool,parted,dosfstools,e2fsprogs,grub2-common,grub-pc-bin,grub-efi-amd64-bin,ca-certificates,sudo,locales,kbd,dialog,python3,fdisk,squashfs-tools \
   trixie "$WORK/rootfs" http://deb.debian.org/debian
 
 # Clean apt caches inside rootfs

@@ -340,7 +340,14 @@
     "vw_system.avi_fix_available": "Fix available",
     "vw_system.avi_under_investigation": "Under investigation",
     "vw_system.avi_stale_state": "Stale data",
-    "vw_system.avi_accepted_risk": "Accepted risk"
+    "vw_system.avi_accepted_risk": "Accepted risk",
+    "vw_system.ha_mod_pkgs": "HA Module Packages & Daemon",
+    "vw_system.ha_start": "Start aegis-clusterd",
+    "vw_system.ha_restart": "Restart",
+    "vw_system.ha_stop": "Stop",
+    "vw_system.ha_install": "Install",
+    "vw_system.ha_remove": "Remove",
+    "vw_system.avi_refresh_feed": "Download CVE Feed"
   },
   "pt-BR": {
     "vw_system.on_premises": "On-Premises",
@@ -683,7 +690,14 @@
     "vw_system.avi_fix_available": "Correção disponível",
     "vw_system.avi_under_investigation": "Em investigação",
     "vw_system.avi_stale_state": "Dados desatualizados",
-    "vw_system.avi_accepted_risk": "Risco aceito"
+    "vw_system.avi_accepted_risk": "Risco aceito",
+    "vw_system.ha_mod_pkgs": "Pacotes e Serviço do Módulo HA",
+    "vw_system.ha_start": "Iniciar aegis-clusterd",
+    "vw_system.ha_restart": "Reiniciar",
+    "vw_system.ha_stop": "Parar",
+    "vw_system.ha_install": "Instalar",
+    "vw_system.ha_remove": "Remover",
+    "vw_system.avi_refresh_feed": "Baixar Base CVE"
   },
   "pt-PT": {
     "vw_system.on_premises": "On-Premises",
@@ -1026,7 +1040,14 @@
     "vw_system.avi_fix_available": "Correção disponível",
     "vw_system.avi_under_investigation": "Em investigação",
     "vw_system.avi_stale_state": "Dados desatualizados",
-    "vw_system.avi_accepted_risk": "Risco aceite"
+    "vw_system.avi_accepted_risk": "Risco aceite",
+    "vw_system.ha_mod_pkgs": "Pacotes e Serviço do Módulo HA",
+    "vw_system.ha_start": "Iniciar aegis-clusterd",
+    "vw_system.ha_restart": "Reiniciar",
+    "vw_system.ha_stop": "Parar",
+    "vw_system.ha_install": "Instalar",
+    "vw_system.ha_remove": "Remover",
+    "vw_system.avi_refresh_feed": "Transferir Base CVE"
   },
   "es-ES": {
     "vw_system.on_premises": "On-Premises",
@@ -1369,7 +1390,14 @@
     "vw_system.avi_fix_available": "Corrección disponible",
     "vw_system.avi_under_investigation": "En investigación",
     "vw_system.avi_stale_state": "Datos obsoletos",
-    "vw_system.avi_accepted_risk": "Riesgo aceptado"
+    "vw_system.avi_accepted_risk": "Riesgo aceptado",
+    "vw_system.ha_mod_pkgs": "Paquetes y Servicio del Módulo HA",
+    "vw_system.ha_start": "Iniciar aegis-clusterd",
+    "vw_system.ha_restart": "Reiniciar",
+    "vw_system.ha_stop": "Detener",
+    "vw_system.ha_install": "Instalar",
+    "vw_system.ha_remove": "Eliminar",
+    "vw_system.avi_refresh_feed": "Descargar Base CVE"
   },
   "de-DE": {
     "vw_system.on_premises": "On-Premises",
@@ -1712,7 +1740,14 @@
     "vw_system.avi_fix_available": "Fix verfügbar",
     "vw_system.avi_under_investigation": "In Untersuchung",
     "vw_system.avi_stale_state": "Veraltete Daten",
-    "vw_system.avi_accepted_risk": "Akzeptiertes Risiko"
+    "vw_system.avi_accepted_risk": "Akzeptiertes Risiko",
+    "vw_system.ha_mod_pkgs": "HA-Modulpakete & Daemon",
+    "vw_system.ha_start": "aegis-clusterd starten",
+    "vw_system.ha_restart": "Neu starten",
+    "vw_system.ha_stop": "Stoppen",
+    "vw_system.ha_install": "Installieren",
+    "vw_system.ha_remove": "Entfernen",
+    "vw_system.avi_refresh_feed": "CVE-Feed laden"
   },
   "fr-FR": {
     "vw_system.on_premises": "Sur site",
@@ -2055,6 +2090,13 @@
     "vw_system.avi_fix_available": "Correctif disponible",
     "vw_system.avi_under_investigation": "En cours d'analyse",
     "vw_system.avi_stale_state": "Données obsolètes",
-    "vw_system.avi_accepted_risk": "Risque accepté"
+    "vw_system.avi_accepted_risk": "Risque accepté",
+    "vw_system.ha_mod_pkgs": "Paquets et service du module HA",
+    "vw_system.ha_start": "Démarrer aegis-clusterd",
+    "vw_system.ha_restart": "Redémarrer",
+    "vw_system.ha_stop": "Arrêter",
+    "vw_system.ha_install": "Installer",
+    "vw_system.ha_remove": "Supprimer",
+    "vw_system.avi_refresh_feed": "Télécharger base CVE"
   }
 }

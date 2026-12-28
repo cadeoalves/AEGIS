@@ -1,7 +1,7 @@
-# AEGIS AI Firewall `v0.9.2-rc.8` Release Notes
+# AEGIS AI Firewall `v0.9.2-rc.9` Release Notes
 
 **EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE**
 
-## What's Fixed in `v0.9.2-rc.8`
-- **System `ping` & Diagnostic Tools:** Automatically installs `iputils-ping` during `.agp` platform upgrades if missing on appliances built from earlier ISOs, resolves standard system binary paths in `diagnostics.rs`, and includes `iputils-ping`, `dnsutils`, `tcpdump`, `traceroute`, and `ethtool` in new ISOs.
-- Includes all `v0.9.2-rc.7` features (Debian Full Upgrade button, unified dark terminal console for all update/package/kernel areas, nginx `64m` upload limit, async offline `.agp` install).
+## What's Changed in `v0.9.2-rc.9`
+- **Standalone HA Module:** High Availability (`aegis-clusterd`, `keepalived`, `conntrackd`) is now managed exclusively as a standalone module in `System → High Availability` with built-in package install/remove and daemon controls, removed from the generic Services Catalog.
+- **Immediate `ping` Auto-Install:** Added `iputils-ping` to `APT_ALLOW_PKGS` so diagnostic `ping` requests automatically install `iputils-ping` via `aegis-pkg` if missing on appliances installed from earlier ISOs.

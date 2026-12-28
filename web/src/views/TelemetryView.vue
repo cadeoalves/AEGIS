@@ -10,7 +10,7 @@ const loading = ref(false)
 const snap = ref<any>(null)
 const hist = ref<any[]>([])
 const catalog = ref<any[]>([])
-const autoRefresh = ref(false)
+const autoRefresh = ref(true)
 let timer: any = null
 
 async function load() {
@@ -41,7 +41,7 @@ const nicRows = computed(() => {
   return Array.isArray(nics) ? nics : Object.entries(nics).map(([name, v]: any) => ({ name, ...v }))
 })
 
-onMounted(load)
+onMounted(() => { load(); timer = setInterval(load, 5000) })
 onUnmounted(() => { if (timer) clearInterval(timer) })
 </script>
 <template>

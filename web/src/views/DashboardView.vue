@@ -47,7 +47,7 @@ async function load() {
 }
 
 const wanIf = computed(() => (snap.value?.interfaces || []).find((i: any) => i.role === 'WAN'))
-const mgmtIf = computed(() => (snap.value?.interfaces || []).find((i: any) => i.role === 'MGMT'))
+const mgmtIf = computed(() => (snap.value?.interfaces || []).find((i: any) => i.role === 'MGMT') || (snap.value?.interfaces || []).find((i: any) => i.role === 'LAN') || (snap.value?.interfaces || []).find((i: any) => i.role !== 'WAN' && i.ifname !== 'lo' && (i.ipv4 || []).length > 0))
 const ramPct = computed(() => {
   const tot = snap.value?.system?.mem_total_bytes || 0
   return tot > 0 ? Math.round((snap.value.system.mem_used_bytes / tot) * 100) : 0

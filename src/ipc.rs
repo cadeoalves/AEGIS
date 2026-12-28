@@ -119,7 +119,7 @@ pub const APT_ALLOW_PKGS: &[&str] = &[
     "mtr-tiny", "vnstat", "lldpd", "tcpdump", "iperf3", "bind9-dnsutils",
     "wireguard-tools", "suricata", "chrony", "unbound", "dnsmasq-base",
     "radvd", "haproxy", "frr", "freeradius", "kea-dhcp4-server", "charon-systemd",
-    "keepalived", "conntrackd", "traceroute",
+    "keepalived", "conntrackd", "traceroute", "iputils-ping",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

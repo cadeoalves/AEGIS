@@ -1,3 +1,11 @@
+## [0.9.2-rc.9] - 2026-12-28 (EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE)
+
+### Changed
+- **Standalone High Availability (HA) Module (`SystemView.vue`, `ServicesCatalogView.vue`, `sys_manager.rs`):** Removed `aegis-clusterd`, `keepalived`, and `conntrackd` from the generic Services Catalog / Services list and added dedicated HA package install/remove (`keepalived`, `conntrackd`) and daemon start/restart/stop (`aegis-clusterd`) controls inside `System → High Availability`.
+
+### Fixed
+- **On-Demand `iputils-ping` Auto-Install (`api.rs`, `ipc.rs`):** Added `iputils-ping` to `APT_ALLOW_PKGS` and automatically install it via `aegis-pkg` on `/api/v1/diagnostics/ping` and `/api/v1/diagnostics/jobs` if `/usr/bin/ping` and `/bin/ping` are missing.
+
 ## [0.9.2-rc.8] - 2026-12-28 (EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE)
 
 ### Fixed

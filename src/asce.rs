@@ -410,13 +410,28 @@ pub fn collect_services_health() -> Vec<Value> {
     ];
     let mut out = Vec::new();
     for (unit, label) in units {
-        let st = Command::new("systemctl")
+        let mut st = Command::new("systemctl")
             .args(["is-active", unit])
             .output()
             .ok()
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "unknown".into());
+        if st == "unknown" {
+            let active_fallback = match unit {
+                "nftables" => Path::new("/sys/module/nf_tables").exists(),
+                "aegis-web" => true,
+                "aegis-fw-agent" => Path::new("/run/aegis/fw-agent.sock").exists(),
+                "chrony" => Command::new("pgrep").args(["-x", "chronyd"]).status().map(|s| s.success()).unwrap_or(false),
+                "qemu-guest-agent" => Command::new("pgrep").args(["-x", "qemu-ga"]).status().map(|s| s.success()).unwrap_or(false),
+                "aegis-lab-dnsmasq" => Command::new("pgrep").args(["-x", "dnsmasq"]).status().map(|s| s.success()).unwrap_or(false),
+                "kea-dhcp4-server" => Command::new("pgrep").args(["-x", "kea-dhcp4"]).status().map(|s| s.success()).unwrap_or(false),
+                proc_name => Command::new("pgrep").args(["-x", proc_name]).status().map(|s| s.success()).unwrap_or(false),
+            };
+            if active_fallback {
+                st = "active".into();
+            }
+        }
         let enabled = Command::new("systemctl")
             .args(["is-enabled", unit])
             .output()

@@ -85,6 +85,14 @@ async function acceptAviRisk(cve: string) {
     await loadAvi()
   } catch (e: any) { notify(e.message, 'err') }
 }
+async function refreshAviFeed() {
+  aviBusy.value = true
+  try {
+    avi.value = await api('/api/v1/avi/refresh', 'POST', {})
+    notify('OK', 'ok')
+  } catch (e: any) { notify(e.message, 'err') }
+  finally { aviBusy.value = false }
+}
 async function loadAviPlan() {
   try {
     aviPlan.value = await api('/api/v1/avi/remediation-plan')
@@ -276,6 +284,34 @@ async function uploadEncryptedRestore() {
 const haJoin = reactive({ node_id: 'fw-02', address: '172.31.255.2:8095', invite_token: '', is_witness: false })
 const haVip = reactive({ id: 'lan-vip', interface: 'ens20', address: '10.200.10.254/24', vrid: 51, zone: 'lan' })
 const haInviteToken = ref('')
+const haPkgs = ref<any[]>([])
+const haBusy = ref(false)
+async function loadHaPkgs() {
+  try {
+    const r = await api('/api/v1/services/apt')
+    const all = r.data?.packages || r.packages || []
+    haPkgs.value = all.filter((p: any) => ['keepalived', 'conntrackd'].includes(p.package))
+  } catch { haPkgs.value = [] }
+}
+async function haPkgOp(action: 'install' | 'remove', pkg: string) {
+  haBusy.value = true
+  try {
+    await api('/api/v1/services/apt', 'POST', { action, package: pkg })
+    await loadHaPkgs()
+    await load()
+    notify(`${pkg}: ${action} OK`, 'ok')
+  } catch (e: any) { notify(e.message, 'err') }
+  finally { haBusy.value = false }
+}
+async function haDaemonCtl(action: 'start' | 'restart' | 'stop') {
+  haBusy.value = true
+  try {
+    const r = await api('/api/v1/services/control', 'POST', { unit: 'aegis-clusterd', action })
+    await load()
+    notify(`aegis-clusterd: ${r.state || action}`, 'ok')
+  } catch (e: any) { notify(e.message, 'err') }
+  finally { haBusy.value = false }
+}
 
 async function clusterAction(act: 'init' | 'sync' | 'failover' | 'invite' | 'join' | 'vip' | 'approve' | 'revoke' | 'maint', nodeId?: string, enabled?: boolean) {
   try {
@@ -325,6 +361,7 @@ async function load() {
   loading.value = true; data.value = null
   try {
     data.value = await api(meta.value.endpoint)
+    if (props.moduleId === 'ha') { await loadHaPkgs() }
     if (isUpdateModule.value && data.value?.config) {
       Object.assign(updSettings, {
         provider: data.value.config.provider || updSettings.provider,
@@ -886,6 +923,7 @@ onUnmounted(stopUpdPoll)
             <option value="ACCEPTED_RISK">ACCEPTED_RISK</option>
           </select>
           <button class="btn btn-sec" :disabled="aviBusy" @click="loadAvi">{{ t('vw_system.refresh_btn') }}</button>
+          <button class="btn btn-sec" :disabled="aviBusy" @click="refreshAviFeed">{{ t('vw_system.avi_refresh_feed') }}</button>
           <button class="btn btn-primary" :disabled="aviBusy" @click="loadAviPlan">{{ t('vw_system.avi_plan_btn') }}</button>
         </div>
         <p>{{ t('vw_system.avi_description') }}</p>
@@ -1190,6 +1228,27 @@ onUnmounted(stopUpdPoll)
           <button class="btn btn-primary" @click="clusterAction('sync')">{{ t('vw_system.cluster_sync_btn') }}</button>
           <button class="btn btn-danger" @click="clusterAction('failover')">{{ t('vw_system.cluster_failover_btn') }}</button>
         </div>
+      </div>
+      <div class="card mb-2" style="padding:12px">
+        <div class="card-hdr">
+          <h3 class="card-title">{{ t('vw_system.ha_mod_pkgs') }}</h3>
+          <div class="flex" style="gap:6px;flex-wrap:wrap">
+            <button class="btn btn-sm btn-primary" :disabled="haBusy" @click="haDaemonCtl('start')">{{ t('vw_system.ha_start') }}</button>
+            <button class="btn btn-sm btn-sec" :disabled="haBusy" @click="haDaemonCtl('restart')">{{ t('vw_system.ha_restart') }}</button>
+            <button class="btn btn-sm btn-danger" :disabled="haBusy" @click="haDaemonCtl('stop')">{{ t('vw_system.ha_stop') }}</button>
+          </div>
+        </div>
+        <div v-if="haPkgs.length" class="tbl-wrap"><table class="tbl"><thead><tr><th>Package</th><th>Status</th><th>Version</th><th>Action</th></tr></thead><tbody>
+          <tr v-for="p in haPkgs" :key="p.package">
+            <td class="mono"><strong>{{ p.package }}</strong></td>
+            <td><StatusPill :label="p.installed ? 'INSTALLED' : 'NOT INSTALLED'" :tone="p.installed ? 'ok' : 'muted'" /></td>
+            <td class="mono">{{ p.version || '—' }}</td>
+            <td>
+              <button v-if="!p.installed" class="btn btn-sm btn-primary" :disabled="haBusy" @click="haPkgOp('install', p.package)">{{ t('vw_system.ha_install') }}</button>
+              <button v-else class="btn btn-sm btn-danger" :disabled="haBusy" @click="haPkgOp('remove', p.package)">{{ t('vw_system.ha_remove') }}</button>
+            </td>
+          </tr>
+        </tbody></table></div>
       </div>
       <div class="grid g-3 mb-2">
         <MetricCard :label="t('vw_system.cluster_mode')" :value="data?.mode || data?.role || 'standalone'" icon="hard-drive" tone="info" />

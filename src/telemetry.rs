@@ -186,10 +186,14 @@ pub fn snapshot_json(version: &str, appliance_id: &str) -> Value {
         .interfaces
         .iter()
         .map(|(n, rx, tx, re, te)| {
+            let rx_p = fs::read_to_string(format!("/sys/class/net/{n}/statistics/rx_packets")).ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
+            let tx_p = fs::read_to_string(format!("/sys/class/net/{n}/statistics/tx_packets")).ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
             obj(vec![
                 ("name", Value::String(n.clone())),
                 ("rx_bytes", Value::Number(*rx as f64)),
                 ("tx_bytes", Value::Number(*tx as f64)),
+                ("rx_packets", Value::Number(rx_p as f64)),
+                ("tx_packets", Value::Number(tx_p as f64)),
                 ("rx_errors", Value::Number(*re as f64)),
                 ("tx_errors", Value::Number(*te as f64)),
             ])

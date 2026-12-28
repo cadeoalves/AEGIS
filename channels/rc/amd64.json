@@ -1,17 +1,17 @@
 {
-  "version": "0.9.2-rc.8",
-  "latest_version": "0.9.2-rc.8",
+  "version": "0.9.2-rc.9",
+  "latest_version": "0.9.2-rc.9",
   "channel": "rc",
   "architecture": "amd64",
-  "published_at": 1798478330,
-  "expires_at": 1801070330,
-  "commit": "feb86e4",
+  "published_at": 1798479158,
+  "expires_at": 1801071158,
+  "commit": "78bff83",
   "minimum_version": "0.6.0",
   "requires_reboot": false,
-  "manifest_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.8/manifest.json",
-  "signature_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.8/manifest.sig",
-  "download_url": "https://github.com/cadeoalves/AEGIS/releases/download/v0.9.2-rc.8/AEGIS-0.9.2-rc.8-amd64.agp",
-  "release_notes": "AEGIS v0.9.2-rc.8 (EXPERIMENTAL RELEASE \u2014 NOT CERTIFIED FOR PRODUCTION USE): Auto-install iputils-ping on upgrade if missing, resolve diagnostic binary paths, plus Debian Full Upgrade and dark terminal console.",
-  "manifest_sig_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.8/manifest.sig",
-  "sha256": "00cd17e94d32427ea6b512782607365f91c5278a14d5b0fc36f6850110797fd4"
+  "manifest_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.9/manifest.json",
+  "signature_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.9/manifest.sig",
+  "download_url": "https://github.com/cadeoalves/AEGIS/releases/download/v0.9.2-rc.9/AEGIS-0.9.2-rc.9-amd64.agp",
+  "release_notes": "AEGIS v0.9.2-rc.9 (EXPERIMENTAL RELEASE \u2014 NOT CERTIFIED FOR PRODUCTION USE): Standalone HA module, on-demand iputils-ping auto-install, Dashboard service/MGMT fixes, Telemetry RX/TX packets, and AVI CVE feed refresh.",
+  "manifest_sig_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.9/manifest.sig",
+  "sha256": "7a823ce837a8b4c6fd7dfb5e9e63c665ff91f8728d10321b72e519751f7da751"
 }

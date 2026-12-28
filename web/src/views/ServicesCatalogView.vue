@@ -31,7 +31,7 @@ async function load() {
       api('/api/v1/services/apt').catch(() => ({ packages: [] })),
       api('/api/v1/lb').catch(() => ({ enabled: false, frontends: [], backends: [] })),
     ])
-    cat.value = c; deps.value = d; aptPkgs.value = a.data?.packages || a.packages || []; lbCfg.value = l
+    cat.value = c; deps.value = d; aptPkgs.value = (a.data?.packages || a.packages || []).filter((p: any) => !['keepalived', 'conntrackd'].includes(p.package)); lbCfg.value = l
   } catch (e: any) { notify(e.message, 'err') }
   finally { loading.value = false }
 }
@@ -72,7 +72,7 @@ const rows = computed(() => (cat.value?.services || []).filter((s: any) => {
   return true
 }))
 
-const controllable = new Set(['dnsmasq','unbound','chrony','aegis-dns-proxy','aegis-update-server','aegis-clusterd','nginx','suricata','haproxy','frr','freeradius'])
+const controllable = new Set(['dnsmasq','unbound','chrony','aegis-dns-proxy','aegis-update-server','nginx','suricata','haproxy','frr','freeradius'])
 async function ctl(unit: string, action: string) {
   try {
     const r = await api('/api/v1/services/control', 'POST', { unit, action })
