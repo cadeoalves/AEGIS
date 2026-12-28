@@ -110,6 +110,7 @@ const aviStateLabel = (state: string) => ({
 } as Record<string, string>)[state] || t('vw_system.avi_unknown')
 
 const aptUpgradable = ref<any[]>([])
+const aptInventory = ref<any[]>([])
 const aptSearchQ = ref('')
 const aptSearchRes = ref<any[]>([])
 const aptSimOutput = ref('')
@@ -359,9 +360,11 @@ async function checkUpdates() {
     updNotes.value = await api('/api/v1/updates/release-notes').catch(() => null)
     updImpact.value = await api('/api/v1/updates/impact').catch(() => null)
     notify(updResult.value.update_available ? t('vw_system.update_available_msg') : t('vw_system.system_up_to_date'), 'ok')
-    await load()
   } catch (e: any) { notify(e.message, 'err') }
-  finally { updBusy.value = false }
+  finally {
+    await load().catch(() => {})
+    updBusy.value = false
+  }
 }
 
 function copyTxLogs() {
@@ -384,8 +387,12 @@ function pkgData(result: any) { return result?.data ?? result }
 
 async function loadAptUpgradable() {
   try {
-    const r = await api('/api/v1/system/apt/upgradable')
+    const [r, inv] = await Promise.all([
+      api('/api/v1/system/apt/upgradable'),
+      api('/api/v1/system/apt/inventory').catch(() => null),
+    ])
     aptUpgradable.value = pkgData(r)?.upgradable || []
+    aptInventory.value = pkgData(inv)?.packages || []
   } catch (e: any) { notify(e.message, 'err') }
 }
 
@@ -484,12 +491,15 @@ async function addRepo() {
 
 async function downloadUpdate() {
   updBusy.value = true
+  conExpanded.value = true
   try {
     await api('/api/v1/updates/download', 'POST', {})
     notify(t('vw_system.upd_downloaded_ok'), 'ok')
-    await load()
-  } catch (e: any) { notify(e.message, 'err') }
-  finally { updBusy.value = false }
+    startUpdPoll(true)
+  } catch (e: any) {
+    updBusy.value = false
+    notify(e.message, 'err')
+  }
 }
 
 async function openConfirmModal() {
@@ -498,12 +508,20 @@ async function openConfirmModal() {
   try {
     if (!updNotes.value) updNotes.value = await api('/api/v1/updates/release-notes').catch(() => null)
     if (!updImpact.value) updImpact.value = await api('/api/v1/updates/impact').catch(() => null)
+    if (!updImpact.value) {
+      updImpact.value = {
+        target_version: data.value?.target_version || updResult.value?.latest_version || '',
+        requires_reboot: !!data.value?.reboot_required,
+        affected_components: ['aegis', 'aegis-fw-agent', 'aegis-pkg', 'aegis-updater'],
+        services_restarted: ['aegis-web', 'aegis-fw-agent', 'aegis-pkg'],
+      }
+    }
   } catch {}
   finally { impactLoading.value = false }
 }
 
 async function installUpdate() {
-  if (impactLoading.value || !updImpact.value || updBusy.value || data.value?.lock_present) return
+  if (impactLoading.value || updBusy.value || data.value?.lock_present) return
   showConfirm.value = false
   updBusy.value = true
   conExpanded.value = true
@@ -889,6 +907,14 @@ onUnmounted(stopUpdPoll)
             <td class="mono">{{ p.origin }}</td>
             <td><StatusPill :label="p.security ? 'SECURITY' : p.held ? 'HELD' : 'UPGRADABLE'" :tone="p.security ? 'warn' : p.held ? 'muted' : 'info'" /></td>
             <td><button class="btn btn-sm btn-sec" @click="toggleHold(p.package, !p.held)">{{ p.held ? t('vw_system.apt_unhold') : t('vw_system.apt_hold') }}</button></td>
+          </tr>
+        </tbody></table></div>
+        <div v-if="updTab === 'debian' && aptInventory.length" class="tbl-wrap mt-2" style="max-height:260px;overflow:auto"><table class="tbl"><thead><tr><th>{{ t('vw_system.avi_package') }}</th><th>{{ t('vw_system.avi_installed') }}</th><th>Arch</th><th>{{ t('vw_system.avi_status') }}</th></tr></thead><tbody>
+          <tr v-for="pkg in aptInventory.slice(0, 60)" :key="pkg.package">
+            <td class="mono">{{ pkg.package }}</td>
+            <td class="mono">{{ pkg.version }}</td>
+            <td class="mono">{{ pkg.architecture }}</td>
+            <td><StatusPill :label="pkg.protected ? 'PROTECTED' : 'INSTALLED'" :tone="pkg.protected ? 'warn' : 'ok'" /></td>
           </tr>
         </tbody></table></div>
       </div>

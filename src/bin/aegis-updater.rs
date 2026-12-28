@@ -431,7 +431,9 @@ fn agp_download(u: &Updater) -> Result<PathBuf, String> {
             return Err(e);
         }
         for art in &manifest.artifacts {
-            let src_bin = unpack_dir.join("usr/local/bin").join(&art.name);
+            let art_in_bundle = unpack_dir.join("artifacts").join(&art.name);
+            let bin_in_bundle = unpack_dir.join("usr/local/bin").join(&art.name);
+            let src_bin = if art_in_bundle.exists() { art_in_bundle } else { bin_in_bundle };
             let dst_bin = staged.join("artifacts").join(&art.name);
             if let Err(e) = fs::copy(&src_bin, &dst_bin) {
                 let msg = format!("missing {} in agp bundle: {e}", art.name);

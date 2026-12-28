@@ -1562,16 +1562,16 @@ fn route_api(
         ("POST", "/api/v1/updates/download") => {
             let sess = match require_auth(st, req, true) { Ok(s) => s, Err(e) => return e };
             if !sess.role.can_manage_users() { return ("403 Forbidden", obj(vec![("error", Value::String("Administrator role required".into()))])); }
-            let out = Command::new("aegis-updater").arg("download").output();
-            match out {
-                Ok(o) if o.status.success() => {
-                    st.audit.record(cid, &sess.username, sess.role.as_str(), "update_download", "agp", "ok", "downloaded and verified");
-                    let body = json::parse(String::from_utf8_lossy(&o.stdout).trim())
-                        .unwrap_or_else(|_| obj(vec![("ok", Value::Bool(true))]));
-                    ("200 OK", body)
+            let u = crate::updater::Updater::default_system();
+            if u.state_dir.join("updater.lock").exists() {
+                return ("409 Conflict", obj(vec![("error_code", Value::String("ERR_CONCURRENT_UPDATE".into())), ("error", Value::String("Another update transaction is already in progress".into()))]));
+            }
+            match Command::new("aegis-updater").arg("download").spawn() {
+                Ok(_child) => {
+                    st.audit.record(cid, &sess.username, sess.role.as_str(), "update_download", "agp", "started", "async download started");
+                    ("202 Accepted", obj(vec![("ok", Value::Bool(true)), ("started", Value::Bool(true))]))
                 }
-                Ok(o) => ("400 Bad Request", obj(vec![("error", Value::String(String::from_utf8_lossy(&o.stderr).trim().into()))])),
-                Err(e) => ("500 Internal Server Error", obj(vec![("error", Value::String(format!("aegis-updater failed: {e}")))])),
+                Err(e) => ("500 Internal Server Error", obj(vec![("error", Value::String(format!("aegis-updater spawn failed: {e}")))])),
             }
         }
 

@@ -630,10 +630,16 @@ impl Updater {
             m.get("started_at").and_then(|v| v.as_f64()).map(|x| x as u64).unwrap_or(now)
         };
         let prev_bytes = m.get("bytes_downloaded").and_then(|v| v.as_f64()).unwrap_or(0.0) as u64;
+        let prev_total = m.get("bytes_total").and_then(|v| v.as_f64()).unwrap_or(0.0) as u64;
+        let (eff_bytes, eff_total) = if stage_index > 2 && bytes_total == 0 && bytes_downloaded == 0 && prev_total > 0 {
+            (prev_bytes, prev_total)
+        } else {
+            (bytes_downloaded, bytes_total)
+        };
         let prev_stage = m.get("stage_index").and_then(|v| v.as_f64()).unwrap_or(0.0) as u64;
         let prev_updated = m.get("updated_at").and_then(|v| v.as_f64()).map(|x| x as u64).unwrap_or(now);
         let prev_byte_act = m.get("last_byte_activity_at").and_then(|v| v.as_f64()).map(|x| x as u64).unwrap_or(now);
-        let last_byte_activity_at = if bytes_downloaded > prev_bytes || stage_index != prev_stage || stage_index <= 1 || !active {
+        let last_byte_activity_at = if eff_bytes > prev_bytes || stage_index != prev_stage || stage_index <= 1 || !active {
             now
         } else {
             prev_byte_act
@@ -642,21 +648,21 @@ impl Updater {
         let elapsed = now.saturating_sub(started_at);
         let pct = if stage_key == "completing_installation" && !active {
             100
-        } else if bytes_total > 0 && stage_index == 2 {
-            10 + ((bytes_downloaded.min(bytes_total) * 15) / bytes_total)
+        } else if eff_total > 0 && stage_index == 2 {
+            10 + ((eff_bytes.min(eff_total) * 15) / eff_total)
         } else {
             ((stage_index.min(11) * 100) / 11).min(99)
         };
         let dt = now.saturating_sub(prev_updated);
-        let speed_bps = if bytes_downloaded > prev_bytes && dt > 0 {
-            (bytes_downloaded - prev_bytes) / dt
-        } else if elapsed > 0 && bytes_downloaded > 0 && stall_seconds < 10 {
-            bytes_downloaded / elapsed
+        let speed_bps = if eff_bytes > prev_bytes && dt > 0 {
+            (eff_bytes - prev_bytes) / dt
+        } else if elapsed > 0 && eff_bytes > 0 && stall_seconds < 10 && stage_index == 2 {
+            eff_bytes / elapsed
         } else {
             0
         };
-        let eta_secs = if speed_bps > 0 && bytes_total > bytes_downloaded {
-            Some((bytes_total - bytes_downloaded) / speed_bps)
+        let eta_secs = if speed_bps > 0 && eff_total > eff_bytes {
+            Some((eff_total - eff_bytes) / speed_bps)
         } else {
             None
         };
@@ -681,8 +687,8 @@ impl Updater {
         m.insert("stage_key".into(), Value::String(stage_key.into()));
         m.insert("phase".into(), Value::String(stage_key.into()));
         m.insert("progress_pct".into(), Value::Number(pct as f64));
-        m.insert("bytes_downloaded".into(), Value::Number(bytes_downloaded as f64));
-        m.insert("bytes_total".into(), Value::Number(bytes_total as f64));
+        m.insert("bytes_downloaded".into(), Value::Number(eff_bytes as f64));
+        m.insert("bytes_total".into(), Value::Number(eff_total as f64));
         m.insert("speed_bps".into(), Value::Number(speed_bps as f64));
         m.insert("eta_secs".into(), eta_secs.map(|s| Value::Number(s as f64)).unwrap_or(Value::Null));
         m.insert("started_at".into(), Value::Number(started_at as f64));

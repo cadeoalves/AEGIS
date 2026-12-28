@@ -1,3 +1,9 @@
+## [0.9.2-rc.3] - 2026-12-28 (EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE)
+### Fixed & Validated
+- **GitHub AGP Bundle Compatibility (`src/bin/aegis-updater.rs`)**: `agp_download` now accepts both `artifacts/<bin>` and `usr/local/bin/<bin>` inside GitHub Release `.agp` bundles.
+- **Progress Byte Counter Preservation (`src/updater.rs`)**: `record_progress` preserves `bytes_downloaded` and `bytes_total` across post-download installation stages (`3..11`).
+- **Async Update Download & Robust Modal (`src/api.rs`, `web/src/views/SystemView.vue`)**: `POST /api/v1/updates/download` spawns asynchronously (`202 Accepted` + lock guard), immediately opens the live console with polling, adds safe impact fallback in `openConfirmModal()`, and renders full Debian package inventory in the `Debian Packages` tab.
+
 ## [0.9.2-rc.2] - 2026-12-28 (EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE)
 ### Fixed & Validated
 - **Kernel Interface Rollback (`src/bin/aegis-fw-agent.rs`)**: Added pre-mutation kernel link snapshot (`mtu`, `up/down`, `ipv4`, `ipv6`) and verified post-rollback restoration; validated live on QA VM (`192.0.2.222/32` MTU `1420` -> `192.0.2.223/32` MTU `1400` -> auto-rollback -> `192.0.2.222/32` MTU `1420`).
