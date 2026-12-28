@@ -1,3 +1,8 @@
+## [0.9.2-rc.7] - 2026-12-28 (EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE)
+
+### Added
+- **Debian Packages — Full Upgrade Action (`SystemView.vue`):** Added the **Full Upgrade** (`apt-get full-upgrade`) execution button in `System → Debian Packages` alongside Standard Upgrade and Simulate Full.
+
 ## [0.9.2-rc.6] - 2026-12-28 (EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE)
 
 ### Fixed

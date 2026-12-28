@@ -932,6 +932,7 @@ onUnmounted(stopUpdPoll)
           <button v-if="updTab === 'debian'" class="btn btn-sec" :disabled="updBusy" @click="simulateApt('full')">{{ t('vw_system.apt_sim_full') }}</button>
           <button class="btn btn-sec" :disabled="updBusy" @click="runAptUpgrade(updTab === 'security' ? 'security' : 'standard', true)">{{ t('vw_system.apt_dl_only') }}</button>
           <button class="btn btn-primary" :disabled="updBusy" @click="runAptUpgrade(updTab === 'security' ? 'security' : 'standard', false)">{{ updTab === 'security' ? t('vw_system.apt_upg_sec') : t('vw_system.apt_upg_std') }}</button>
+          <button v-if="updTab === 'debian'" class="btn btn-primary" :disabled="updBusy" @click="runAptUpgrade('full', false)">{{ t('vw_system.apt_upg_full') }}</button>
         </div>
         <div v-if="updTab === 'debian'" class="flex mb-2" style="gap:6px">
           <input v-model="aptSearchQ" :placeholder="t('vw_system.apt_search_ph')" class="input" @keyup.enter="searchApt" />
