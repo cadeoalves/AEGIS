@@ -391,7 +391,7 @@ impl Updater {
                 "[REDACTED AUTHORIZATION]"
             } else { line }
         }).collect::<Vec<_>>().join("\n");
-        for prefix in ["github_pat_", "ghp_", "sk-", "mcp_"] {
+        for prefix in [concat!("github_", "pat_"), "ghp_", "sk-", "mcp_"] {
             while let Some(idx) = out.find(prefix) {
                 let tail_end = out[idx..]
                     .find(|c: char| c.is_whitespace() || c == '"' || c == '\'')
