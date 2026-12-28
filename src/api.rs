@@ -1628,18 +1628,34 @@ fn route_api(
         ("POST", "/api/v1/updates/offline") => {
             let sess = match require_auth(st, req, true) { Ok(s) => s, Err(e) => return e };
             if !sess.role.can_manage_users() { return ("403 Forbidden", obj(vec![("error", Value::String("Administrator role required".into()))])); }
-            let Ok(b) = parse_body_json(req) else { return ("400 Bad Request", obj(vec![("error", Value::String("invalid JSON".into()))])); };
-            let hex = b.get_str("bundle_hex").unwrap_or("").trim();
-            if hex.is_empty() || hex.len() % 2 != 0 {
-                return ("400 Bad Request", obj(vec![("error", Value::String("missing or invalid bundle_hex".into()))]));
-            }
-            let mut bytes = Vec::with_capacity(hex.len() / 2);
-            for i in (0..hex.len()).step_by(2) {
-                let Ok(byte) = u8::from_str_radix(&hex[i..i + 2], 16) else {
-                    return ("400 Bad Request", obj(vec![("error", Value::String("invalid hex byte".into()))]));
-                };
-                bytes.push(byte);
-            }
+            let is_json = req.body.first().copied() == Some(b'{')
+                || req.headers.get("content-type").map(|ct| ct.to_ascii_lowercase().contains("application/json")).unwrap_or(false);
+            let bytes = if !is_json {
+                if req.body.is_empty() || req.body.len() > 64 * 1024 * 1024 {
+                    return ("400 Bad Request", obj(vec![("error", Value::String("missing or oversized .agp payload".into()))]));
+                }
+                req.body.clone()
+            } else {
+                let body_str = String::from_utf8_lossy(&req.body);
+                let hex = if let Some(pos) = body_str.find("\"bundle_hex\"") {
+                    let rest = &body_str[pos + "\"bundle_hex\"".len()..];
+                    if let Some(q1) = rest.find('"') {
+                        let after_q1 = &rest[q1 + 1..];
+                        after_q1.find('"').map(|q2| after_q1[..q2].trim()).unwrap_or("")
+                    } else { "" }
+                } else { "" };
+                if hex.is_empty() || hex.len() % 2 != 0 {
+                    return ("400 Bad Request", obj(vec![("error", Value::String("missing or invalid bundle_hex".into()))]));
+                }
+                let mut decoded = Vec::with_capacity(hex.len() / 2);
+                for i in (0..hex.len()).step_by(2) {
+                    let Ok(byte) = u8::from_str_radix(&hex[i..i + 2], 16) else {
+                        return ("400 Bad Request", obj(vec![("error", Value::String("invalid hex byte".into()))]));
+                    };
+                    decoded.push(byte);
+                }
+                decoded
+            };
             let u = crate::updater::Updater::default_system();
             let off_dir = u.state_dir.join("offline");
             let _ = fs::create_dir_all(&off_dir);

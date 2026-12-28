@@ -595,11 +595,19 @@ function onOfflineAgpFile(ev: Event) {
 async function uploadOfflineAgp() {
   if (!offlineAgpFile.value) { notify(t('vw_system.upd_select_agp'), 'err'); return }
   updBusy.value = true
+  conExpanded.value = true
   try {
-    const buf = new Uint8Array(await offlineAgpFile.value.arrayBuffer())
-    let hex = ''
-    for (let i = 0; i < buf.length; i++) hex += buf[i].toString(16).padStart(2, '0')
-    await api('/api/v1/updates/offline', 'POST', { bundle_hex: hex })
+    const res = await fetch('/api/v1/updates/offline', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-CSRF-Token': csrfToken.value,
+      },
+      body: offlineAgpFile.value,
+    })
+    const out = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(out.error || res.statusText)
     notify(t('vw_system.upd_offline_ok'), 'ok')
     await load()
   } catch (e: any) { notify(e.message, 'err') }

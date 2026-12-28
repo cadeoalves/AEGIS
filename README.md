@@ -1,4 +1,4 @@
-# AEGIS AI Firewall (`v0.9.2-rc.3`)
+# AEGIS AI Firewall (`v0.9.2-rc.4`)
 
 > **EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE**
 
