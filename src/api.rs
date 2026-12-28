@@ -699,13 +699,13 @@ pub fn handle_connection(mut stream: TcpStream, shared: Arc<Mutex<AppState>>) {
             "200 OK",
             "text/html; charset=utf-8",
             body,
-            &[("X-Aegis-Frontend", "vue3-0.6.4")],
+            &[("X-Aegis-Frontend", crate::FRONTEND_BUILD_VERSION)],
         );
         return;
     }
     if (req.method == "GET" || req.method == "HEAD") && req.path == "/assets/app.js" {
         let body = if req.method == "HEAD" { &[][..] } else { DASHBOARD_JS };
-        let _ = write_response(&mut stream, "200 OK", "application/javascript; charset=utf-8", body, &[("X-Aegis-Frontend", "vue3-0.6.4")]);
+        let _ = write_response(&mut stream, "200 OK", "application/javascript; charset=utf-8", body, &[("X-Aegis-Frontend", crate::FRONTEND_BUILD_VERSION)]);
         return;
     }
     if (req.method == "GET" || req.method == "HEAD") && req.path == "/assets/style.css" {

@@ -1,8 +1,12 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import { readFileSync } from 'node:fs'
+
+const frontendVersion = process.env.AEGIS_BUILD_VERSION || JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version
+if (!/^[0-9A-Za-z.+-]+$/.test(frontendVersion)) throw new Error('Invalid frontend build version')
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), { name: 'aegis-build-identity', transformIndexHtml: () => [{ tag: 'meta', attrs: { name: 'aegis-build-version', content: frontendVersion }, injectTo: 'head' }] }],
   base: '/',
   build: {
     outDir: 'dist',

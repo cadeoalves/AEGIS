@@ -1,3 +1,9 @@
+## 1.0.0-rc.1 — release candidate
+
+- Report the actual embedded frontend build version and flag missing/mismatched updater versions.
+- Reject experimental signed manifests in the stable online update channel.
+- Record the owner’s 72-hour soak waiver without claiming successful completion; remaining QA gates are tracked.
+
 ## [0.9.2-rc.12] - 2026-12-28 (EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE)
 
 ### Changed
@@ -89,7 +95,7 @@
 ### Validated
 - **12/12 Rust unit tests** (`protocols`, `ipc`, `updater`, `agp`, `signing`) & `npm run build` (`0` hardcoded strings) passed.
 - **Chrome CDP (`pt-BR`) on VM 113**: Upgraded `0.6.5-bootstrap.3` -> `0.6.8` via Web Admin and validated Protocol Center 2.0 (12 tabs, 20 components, 8/8 suite validation, peer enrollment, dark mode, zero overflow).
-- **VM 104 (`AEGIS-FIREWALL`)**: Running `0.6.7` with `0.6.8` available via `https://<lab-ip>:9444` for Product Owner Web Admin installation; VM 112 client traffic verified.
+- **VM 104 (`AEGIS-FIREWALL`)**: Running `0.6.7` with `0.6.8` available via `https://10.120.1.108:9444` for Product Owner Web Admin installation; VM 112 client traffic verified.
 
 ## [0.6.7] & [0.6.5-bootstrap.2] - 2026-12-21
 ### Fixed
@@ -106,7 +112,7 @@
 ## [0.6.6] & [0.6.5-bootstrap.1] - 2026-12-21
 ### Added
 - **Signed Bootstrap (`v0.6.5-bootstrap.1`)**: Minimal AGP/AUP bootstrap package compatible with `v0.6.4` providing the complete 11-tab Web Admin Update Center, Upgrade Impact Assessment, Confirmation Modal, 11-stage Real-Time Progress, Task Center persistence, and Dashboard update notifications.
-- **Full Release (`v0.6.6`)**: Complete platform release published to `https://<lab-ip>:9444` (`stable`, `rc`, `beta`) with 6-language structured release notes, authoritative version reconciliation (`running_app_version`, `installed_package_version`, `frontend_build_version`, `updater_agent_version`, `git_commit`, `config_schema_version`), accurate Ed25519 signature policy reporting, concurrent update lock (`409 Conflict`), and preflight storage/compatibility checks.
+- **Full Release (`v0.6.6`)**: Complete platform release published to `https://10.120.1.108:9444` (`stable`, `rc`, `beta`) with 6-language structured release notes, authoritative version reconciliation (`running_app_version`, `installed_package_version`, `frontend_build_version`, `updater_agent_version`, `git_commit`, `config_schema_version`), accurate Ed25519 signature policy reporting, concurrent update lock (`409 Conflict`), and preflight storage/compatibility checks.
 
 ### Fixed
 - Resolved `v0.6.4` Update Center UI fallback displaying `0.4.0-beta.4` / `beta` and missing Install button.
@@ -134,7 +140,7 @@
 - **AGP v1.2 Quantum-Ready Security** (`src/quantum.rs`): detecção e assinatura híbrida real **`Ed25519 + ML-DSA-65` (FIPS 204)** e perfil **`X25519MLKEM768` (FIPS 203)** via OpenSSL 3.5+.
 - Security Operations Center (`src/soc.rs`): Security Score determinístico `0–100` (zero eventos fictícios).
 - Identidade visual `branding/` (SVG shield/background, tema GRUB, tema Plymouth `aegis`), `/etc/aegis/protocols.toml`, `.gitlab-ci.yml`, `AGENTS.md` e documentação permanente.
-- Acesso Web Admin real liberado em `https://<lab-ip>/` (VM `104`, `ens19`/`vmbr0`, `nftables` `inet aegis_mgmt`, WAN `link_down=1`).
+- Acesso Web Admin real liberado em `https://10.120.1.104/` (VM `104`, `ens19`/`vmbr0`, `nftables` `inet aegis_mgmt`, WAN `link_down=1`).
 
 ## v0.2.0 (2026-12-20) — Fase 15
 - Cluster Engine (`src/cluster.rs`), `aegis-clusterd`, `aegis-cluster`, AGP v1.1 (`namespace = "cluster"`), persistência completa, 32/32 testes multi-processo, atualização AGP real `0.1.1 -> 0.2.0` na VM `104`, provisionamento VMs `108` e `109`.
@@ -150,7 +156,7 @@
 - **Session Security:** Configurable `SessionPolicy` (`idle_timeout_secs`, `absolute_lifetime_secs`, `warning_secs`, `max_concurrent_sessions`), `validate_session_ex` with non-touch polling (`X-Aegis-Poll: 1`), `disabled` user enforcement, secret-free active session inventory/revocation APIs, `System → Session Security` view (`SessionSecurityView.vue`), global HTTP `401` handler distinguishing `401` vs `403`/`429`/network error, cross-tab logout sync (`BroadcastChannel`), warning banner with `Continue session`.
 - **INMG Corporate Design System:** Extracted exact tokens from `/opt/projects/InManager/assets/css/site.css` and `/opt/projects/condominio/src/app/globals.css` into `web/src/design/` (light, corporate dark, system themes; neon/purple scan CLEAN; bright corporate Login screen verified in headless Chrome at `1366x768`, `1920x1080`, `2560x1440`).
 - **6-Language Localization:** `web/src/i18n/{en-US,pt-BR,pt-PT,es-ES,de-DE,fr-FR}.json` (`171` keys each = `1,026` entries) verified at build time by `web/scripts/check-i18n.mjs`, including exact mandatory `session.expired` strings.
-- **Verification:** `96/96` Rust tests PASS, `12/12` CSRF PASS, `SESSION_SECURITY_SUITE_071_E2E=PASS`, signed `.agp` deployed to VM `104`, `users.json` intact (`fe24c13f...`), reboot recovery `42.8s`, live VM `112` DNS Shield (`4/4 NXDOMAIN` + `NOERROR`) + Tunnel Guardian (`CF_7844_TCP=BLOCKED_PASS 3 pkts/180 B`, `TOR_9001_TCP=BLOCKED_PASS 2 pkts/120 B`, `CF_443_HTTPS=HTTP=200 SSL=0`), Mac `https://<lab-ip>/` `HTTP 200` (`X-Aegis-Frontend: vue3-0.6.4-beta.1`).
+- **Verification:** `96/96` Rust tests PASS, `12/12` CSRF PASS, `SESSION_SECURITY_SUITE_071_E2E=PASS`, signed `.agp` deployed to VM `104`, `users.json` intact (`fe24c13f...`), reboot recovery `42.8s`, live VM `112` DNS Shield (`4/4 NXDOMAIN` + `NOERROR`) + Tunnel Guardian (`CF_7844_TCP=BLOCKED_PASS 3 pkts/180 B`, `TOR_9001_TCP=BLOCKED_PASS 2 pkts/120 B`, `CF_443_HTTPS=HTTP=200 SSL=0`), Mac `https://10.120.1.104/` `HTTP 200` (`X-Aegis-Frontend: vue3-0.6.4-beta.1`).
 
 ## Release `v0.6.4-beta.4` (Phase 17.6.4 — Natural Session Expiry, DHCP/DNS-Shield P0 Fix, ECharts Resize) — 2026-12-21
 - **Status:** Beta / **FEATURE FREEZE ACTIVE** / **NOT production-ready**.

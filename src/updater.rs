@@ -730,7 +730,7 @@ impl Updater {
     pub fn version_reconciliation(&self) -> Value {
         let pkg_ver = self.installed_version();
         let app_ver = crate::BUILD_VERSION.to_string();
-        let fe_ver = crate::BUILD_VERSION.to_string();
+        let fe_ver = crate::FRONTEND_BUILD_VERSION.to_string();
         let upd_ver = Command::new("aegis-updater")
             .arg("version")
             .output()
@@ -738,7 +738,7 @@ impl Updater {
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| app_ver.clone());
+            .unwrap_or_else(|| "unknown".into());
         let last_ok = self
             .history(50)
             .into_iter()
@@ -752,6 +752,11 @@ impl Updater {
         if app_ver != pkg_ver {
             inconsistencies.push(Value::String(format!(
                 "running_app_version ({app_ver}) differs from /etc/aegis/version ({pkg_ver})"
+            )));
+        }
+        if fe_ver != pkg_ver {
+            inconsistencies.push(Value::String(format!(
+                "frontend_build_version ({fe_ver}) differs from /etc/aegis/version ({pkg_ver})"
             )));
         }
         if upd_ver != pkg_ver {
@@ -1076,7 +1081,11 @@ impl Updater {
                 fs::copy(&existing, backup_dir.join(&art.name)).map_err(|e| e.to_string())?;
             }
         }
-        let _ = fs::write(backup_dir.join("version"), format!("{prev_ver}\n"));
+        fs::write(backup_dir.join("version"), format!("{prev_ver}\n")).map_err(|e| e.to_string())?;
+        let installed_manifest_path = self.state_dir.join("installed_manifest.json");
+        if installed_manifest_path.exists() {
+            fs::copy(&installed_manifest_path, backup_dir.join("installed_manifest.json")).map_err(|e| e.to_string())?;
+        }
 
         // INSTALL atomically (write to .new then rename)
         self.record_progress(5, "staging_update", &manifest.version, 0, 0, true, "Staging verified binary artifacts");
@@ -1101,14 +1110,20 @@ impl Updater {
                 return Err(format!("atomic rename failed: {e}"));
             }
         }
-        let _ = atomic_write_file(
+        if let Err(e) = atomic_write_file(
             &self.version_file,
             format!("{}\n", manifest.version).as_bytes(),
             Some(0o644),
-        );
+        ) {
+            self.rollback_internal(&backup_dir, &prev_ver)?;
+            return Err(format!("version persistence failed: {e}"));
+        }
 
         self.record_progress(7, "migrating_configuration", &manifest.version, 0, 0, true, "Preserving and migrating appliance configuration");
-        let _ = fs::copy(staged.join("manifest.json"), self.state_dir.join("installed_manifest.json"));
+        if let Err(e) = fs::copy(staged.join("manifest.json"), &installed_manifest_path) {
+            self.rollback_internal(&backup_dir, &prev_ver)?;
+            return Err(format!("installed manifest persistence failed: {e}"));
+        }
         if self.restart_services {
             if !Path::new("/usr/bin/ping").exists() && !Path::new("/bin/ping").exists() {
                 let _ = Command::new("apt-get").args(["update", "-qq"]).status();
@@ -1141,9 +1156,13 @@ impl Updater {
                 }
             }
             self.record_progress(8, "restarting_services", &manifest.version, 0, 0, true, "Restarting AEGIS services (Web Admin will reconnect automatically)");
-            let _ = Command::new("systemctl")
+            let restarted = Command::new("systemctl")
                 .args(["restart", "aegis-fw-agent", "aegis-pkg", "aegis-web", "aegis-dns-proxy"])
-                .status();
+                .status().map(|s| s.success()).unwrap_or(false);
+            if !restarted {
+                self.rollback_internal(&backup_dir, &prev_ver)?;
+                return Err("required AEGIS service restart failed; rolled back".into());
+            }
             std::thread::sleep(std::time::Duration::from_secs(2));
         }
 
@@ -1191,7 +1210,7 @@ impl Updater {
         if !self.restart_services {
             return true;
         }
-        for svc in ["aegis-fw-agent", "aegis-web", "aegis-dns-proxy", "nginx"] {
+        for svc in ["aegis-fw-agent", "aegis-pkg", "aegis-web", "aegis-dns-proxy", "nginx"] {
             let ok = Command::new("systemctl")
                 .args(["is-active", "--quiet", svc])
                 .status()
@@ -1201,11 +1220,15 @@ impl Updater {
                 return false;
             }
         }
+        self.runtime_version_matches(&manifest.version)
+    }
+
+    fn runtime_version_matches(&self, expected: &str) -> bool {
         Command::new("curl")
             .args(["-k", "-sf", "--max-time", "5", "https://127.0.0.1/api/v1/auth/status"])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
+            .output().ok().filter(|o| o.status.success())
+            .and_then(|o| json::parse(&String::from_utf8_lossy(&o.stdout)).ok())
+            .is_some_and(|v| v.get_str("running_version") == Some(expected) && v.get_str("version") == Some(expected))
     }
 
     pub fn rollback(&self) -> Result<String, String> {
@@ -1216,38 +1239,52 @@ impl Updater {
         }
         let prev_ver = fs::read_to_string(backup_dir.join("version"))
             .map(|s| s.trim().to_string())
-            .unwrap_or_else(|_| "0.1.0".into());
+            .map_err(|e| format!("missing backup version: {e}"))?;
         self.rollback_internal(&backup_dir, &prev_ver)
     }
 
     fn rollback_internal(&self, backup_dir: &Path, prev_ver: &str) -> Result<String, String> {
         self.record_state(UpdateState::Rollback, prev_ver, "restoring previous binaries");
-        if let Ok(entries) = fs::read_dir(backup_dir) {
-            for e in entries.flatten() {
+        let restored = (|| -> Result<(), String> {
+            for entry in fs::read_dir(backup_dir).map_err(|e| e.to_string())? {
+                let e = entry.map_err(|e| e.to_string())?;
                 let name = e.file_name().to_string_lossy().into_owned();
-                if name == "version" {
-                    continue;
+                if name == "version" || name == "installed_manifest.json" { continue; }
+                if !e.file_type().map_err(|e| e.to_string())?.is_file() {
+                    return Err(format!("invalid backup entry {name}"));
                 }
                 let dst = self.bin_dir.join(&name);
                 let tmp = self.bin_dir.join(format!(".{name}.aegis-rb"));
-                let _ = fs::copy(e.path(), &tmp);
+                fs::copy(e.path(), &tmp).map_err(|e| e.to_string())?;
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
-                    let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755));
+                    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
                 }
-                let _ = fs::rename(&tmp, &dst);
+                fs::rename(&tmp, &dst).map_err(|e| e.to_string())?;
             }
-        }
-        let _ = atomic_write_file(
-            &self.version_file,
-            format!("{prev_ver}\n").as_bytes(),
-            Some(0o644),
-        );
-        if self.restart_services {
-            let _ = Command::new("systemctl")
-                .args(["restart", "aegis-fw-agent", "aegis-web", "aegis-dns-proxy"])
-                .status();
+            atomic_write_file(&self.version_file, format!("{prev_ver}\n").as_bytes(), Some(0o644)).map_err(|e| e.to_string())?;
+            let old_manifest = backup_dir.join("installed_manifest.json");
+            let current_manifest = self.state_dir.join("installed_manifest.json");
+            if old_manifest.exists() {
+                fs::copy(old_manifest, current_manifest).map_err(|e| e.to_string())?;
+            } else if current_manifest.exists() {
+                fs::remove_file(current_manifest).map_err(|e| e.to_string())?;
+            }
+            if self.restart_services {
+                let ok = Command::new("systemctl")
+                    .args(["restart", "aegis-fw-agent", "aegis-pkg", "aegis-web", "aegis-dns-proxy"])
+                    .status().map(|s| s.success()).unwrap_or(false);
+                if !ok { return Err("restored service restart failed".into()); }
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                if !self.runtime_version_matches(prev_ver) { return Err("restored runtime version not verified".into()); }
+            }
+            Ok(())
+        })();
+        if let Err(e) = restored {
+            self.record_state(UpdateState::RecoveryRequired, prev_ver, &e);
+            self.record_progress(11, "recovery_required", prev_ver, 0, 0, false, &e);
+            return Err(format!("rollback incomplete: {e}"));
         }
         self.record_state(UpdateState::RecoveryCheck, prev_ver, "checking restored system");
         self.record_state(UpdateState::Restored, prev_ver, &format!("rolled back to {prev_ver}"));
@@ -1282,6 +1319,23 @@ mod tests {
         assert!(!result.contains("example-secret"));
         assert!(!result.contains("ghp_"));
         assert!(result.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn rollback_missing_backup_is_not_reported_as_success() {
+        let dir = std::env::temp_dir().join(format!("aegis-rb-missing-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut u = Updater::default_system();
+        u.state_dir = dir.join("state");
+        u.bin_dir = dir.join("bin");
+        u.version_file = dir.join("version");
+        u.restart_services = false;
+        fs::write(&u.version_file, "1.0.0-rc.1\n").unwrap();
+        assert!(u.rollback_internal(&dir.join("absent"), "0.9.2").is_err());
+        assert_eq!(u.installed_version(), "1.0.0-rc.1");
+        assert!(u.history(10).iter().any(|e| e.get_str("state") == Some("RECOVERY_REQUIRED")));
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

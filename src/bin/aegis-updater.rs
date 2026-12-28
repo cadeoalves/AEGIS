@@ -317,6 +317,7 @@ fn agp_check(u: &Updater) -> Result<Value, String> {
         let manifest = ReleaseManifest::from_json_str(&fs::read_to_string(&tmp_m).map_err(|e| e.to_string())?)?;
         if manifest.version != lv { return Err("manifest version does not match selected release".into()); }
         manifest.validate_policy(&u.arch, &aegis::signing::load_revoked_keys(&u.trust_dir), None)?;
+        aegis::agp::check_online_release_channel(&cfg.channel, &manifest.channel, &manifest.version)?;
         let total_bytes: u64 = manifest.artifacts.iter().map(|a| a.size).sum();
         u.update_check_meta(|m| {
             m.insert("last_successful_check".into(), Value::Number(now as f64));
@@ -399,6 +400,7 @@ fn agp_download(u: &Updater) -> Result<PathBuf, String> {
         }
         if manifest.version != latest { return Err("manifest version changed during download".into()); }
         manifest.validate_policy(&u.arch, &aegis::signing::load_revoked_keys(&u.trust_dir), None)?;
+        aegis::agp::check_online_release_channel(&cfg.channel, &manifest.channel, &manifest.version)?;
         Ok::<(), String>(())
     })();
     if let Err(e) = validated {

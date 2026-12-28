@@ -506,6 +506,18 @@ impl fmt::Display for SemVer {
     }
 }
 
+/// A stable online channel may only offer a signed stable, non-prerelease manifest.
+pub fn check_online_release_channel(selected: &str, manifest_channel: &str, version: &str) -> Result<(), String> {
+    let v = SemVer::parse(version).ok_or("invalid release version")?;
+    if !is_valid_channel(selected) || !is_valid_channel(manifest_channel) {
+        return Err("invalid release channel".into());
+    }
+    if selected == "stable" && (manifest_channel != "stable" || v.pre_release.is_some() || version.ends_with('-')) {
+        return Err("stable channel cannot install experimental releases".into());
+    }
+    Ok(())
+}
+
 /// Enforce monotonic version updates unless downgrade is explicitly allowed.
 pub fn check_version_transition(
     current: &str,
@@ -604,6 +616,17 @@ mod tests {
         let parsed_v10 = AgpEnvelope::parse_and_validate(v10).unwrap();
         assert_eq!(parsed_v10.protocol_version, "1.0");
         assert!(is_compatible_protocol_version("1.2"));
+    }
+
+    #[test]
+    fn stable_channel_rejects_experimental_releases() {
+        assert!(check_online_release_channel("stable", "rc", "1.0.0-rc.1").is_err());
+        assert!(check_online_release_channel("stable", "stable", "1.0.0-rc.1").is_err());
+        assert!(check_online_release_channel("stable", "stable", "1.0.0-").is_err());
+        assert!(check_online_release_channel("stable", "beta", "1.0.0").is_err());
+        assert!(check_online_release_channel("stable", "stable", "1.0.0").is_ok());
+        assert!(check_online_release_channel("beta", "rc", "1.0.0-rc.1").is_ok());
+        assert!(check_online_release_channel("rc", "rc", "1.0.0-rc.1").is_ok());
     }
 
     #[test]

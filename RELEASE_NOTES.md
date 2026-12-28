@@ -1,6 +1,5 @@
-# AEGIS AI Firewall `v0.9.2-rc.12` Release Notes
+# AEGIS v1.0.0-rc.1 — Experimental release candidate
 
-**EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE**
+Not certified for production use. Native updater reconciles actual frontend identity, rejects prerelease manifests on stable, and returns recovery-required when rollback cannot be proved. Debian 13 compatible ISO builder.
 
-## What's Changed in `v0.9.2-rc.12`
-- **Scoped Live Update Console:** Moved the Update TabBar above the Live Update Console and scoped the terminal console to `AEGIS Updates` / `Offline Update` (or active transactions), so `Overview` and other tabs remain clean.
+125 Rust tests, six-language frontend build, signed local install/rollback/tamper tests, 15 components, authenticated QA dashboard with Obscura. ISO boot reached installer language selection; complete disk installation not proven. Owner waived the 72-hour soak; not passed. Physical HA, physical 802.1X, public-trust online appliance upgrade, real WAN traffic and Debian/kernel upgrade remain unverified for this exact build. Windows/macOS signed desktop clients remain pending. Stable channel unchanged. Use only in isolated laboratory systems with backup and recovery console.
