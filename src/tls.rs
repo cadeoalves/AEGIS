@@ -220,7 +220,20 @@ server {{
     add_header X-Frame-Options "DENY" always;
     add_header Referrer-Policy "no-referrer" always;
 
-    client_max_body_size 256k;
+    client_max_body_size 2m;
+
+    location = /api/v1/updates/offline {{
+        client_max_body_size 64m;
+        proxy_pass http://{backend_addr};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 300s;
+    }}
 
     location / {{
         proxy_pass http://{backend_addr};

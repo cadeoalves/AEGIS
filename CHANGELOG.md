@@ -1,3 +1,10 @@
+## [0.9.2-rc.5] - 2026-12-28 (EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE)
+
+### Fixed
+- **Offline `.agp` Upload End-to-End (`nginx` + `aegis-pkg`):**
+  - Updated `src/tls.rs` and `src/updater.rs` to configure `client_max_body_size 64m` (via `location = /api/v1/updates/offline` and `/etc/nginx/conf.d/aegis-upload-limit.conf`) so `.agp` bundles no longer hit HTTP `413 Request Entity Too Large` behind nginx.
+  - Updated `aegis-pkg` `UpdateCtlAction::InstallOffline` to launch `aegis-updater install-offline` asynchronously via `systemd-run --no-block --collect --unit=aegis-updater-offline` instead of blocking synchronously on IPC while `aegis-pkg` and `aegis-web` restart.
+
 ## [0.9.2-rc.4] - 2026-12-28 (EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE)
 ### Fixed & Validated
 - **Offline `.agp` Upload (`src/api.rs`, `web/src/views/SystemView.vue`)**: Fixed `POST /api/v1/updates/offline` failing with `400 invalid JSON` for `.agp` bundles > 512 KiB (`MAX_JSON_BYTES`); switched frontend to direct `application/octet-stream` binary upload and supported large `bundle_hex` fallback.

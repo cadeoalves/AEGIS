@@ -92,24 +92,33 @@ fn handle_update_ctl(
         }
         UpdateCtlAction::InstallOffline => {
             let bundle = bundle_path.unwrap_or_default();
-            match Command::new("/usr/local/bin/aegis-updater")
-                .args(["install-offline", &bundle])
+            let _ = Command::new("systemctl").args(["reset-failed", "aegis-updater-offline.service"]).output();
+            match Command::new("systemd-run")
+                .args([
+                    "--no-block",
+                    "--collect",
+                    "--unit=aegis-updater-offline",
+                    "/usr/local/bin/aegis-updater",
+                    "install-offline",
+                    &bundle,
+                ])
                 .output()
             {
                 Ok(o) if o.status.success() => {
                     if let Ok(a) = audit.lock() {
-                        a.record(cid, "aegis-web", "pkg-ipc", "update_offline", &bundle, "ok", "installed");
+                        a.record(cid, "aegis-web", "pkg-ipc", "update_offline", &bundle, "started", "async");
                     }
                     make_ok(obj(vec![
                         ("ok", Value::Bool(true)),
-                        ("output", Value::String(String::from_utf8_lossy(&o.stdout).trim().into())),
+                        ("started", Value::Bool(true)),
+                        ("unit", Value::String("aegis-updater-offline.service".into())),
                     ]))
                 }
                 Ok(o) => make_err_code(
                     "ERR_UPDATE_FAILED",
-                    format!("offline install failed: {}", String::from_utf8_lossy(&o.stderr).trim()),
+                    format!("offline install start failed: {}", String::from_utf8_lossy(&o.stderr).trim()),
                 ),
-                Err(e) => make_err_code("ERR_UPDATE_FAILED", format!("aegis-updater spawn failed: {e}")),
+                Err(e) => make_err_code("ERR_UPDATE_FAILED", format!("systemd-run spawn failed: {e}")),
             }
         }
         UpdateCtlAction::SetChannel => {

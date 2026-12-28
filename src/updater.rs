@@ -1110,6 +1110,19 @@ impl Updater {
         self.record_progress(7, "migrating_configuration", &manifest.version, 0, 0, true, "Preserving and migrating appliance configuration");
         let _ = fs::copy(staged.join("manifest.json"), self.state_dir.join("installed_manifest.json"));
         if self.restart_services {
+            let nginx_conf_d = std::path::Path::new("/etc/nginx/conf.d");
+            if nginx_conf_d.is_dir() {
+                let limit_file = nginx_conf_d.join("aegis-upload-limit.conf");
+                let desired = "client_max_body_size 64m;\n";
+                if fs::read_to_string(&limit_file).ok().as_deref() != Some(desired) {
+                    if fs::write(&limit_file, desired).is_ok() {
+                        let t_ok = Command::new("nginx").arg("-t").status().map(|s| s.success()).unwrap_or(false);
+                        if t_ok {
+                            let _ = Command::new("systemctl").args(["reload", "nginx"]).status();
+                        }
+                    }
+                }
+            }
             self.record_progress(8, "restarting_services", &manifest.version, 0, 0, true, "Restarting AEGIS services (Web Admin will reconnect automatically)");
             let _ = Command::new("systemctl")
                 .args(["restart", "aegis-fw-agent", "aegis-pkg", "aegis-web", "aegis-dns-proxy"])
