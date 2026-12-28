@@ -1363,17 +1363,17 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
                             if aegis::policy::validate_interface_name(&ifname).is_err() {
                                 make_err("invalid rollback interface")
                             } else {
-                                let cfg_path = std::path::Path::new("/etc/network/interfaces.d").join(format!("aegis-{ifname}.cfg"));
-                                let bak_path = rb_dir.join(format!("aegis-{ifname}.cfg.bak"));
-                                if prev_exists && bak_path.exists() {
-                                    let _ = std::fs::copy(&bak_path, &cfg_path);
-                                    let _ = std::process::Command::new("ifdown").arg(&ifname).output();
-                                    let _ = std::process::Command::new("ifup").arg(&ifname).output();
-                                } else {
-                                    let _ = std::fs::remove_file(&cfg_path);
+                                let snap = meta.get("kernel_snapshot").and_then(KernelIfaceSnapshot::from_json);
+                                match restore_kernel_iface(&ifname, snap.as_ref(), prev_exists) {
+                                    Ok(()) => {
+                                        st.audit.record(cid, "aegis-web", "ipc", "network_rollback", &ifname, "ok", "restored");
+                                        make_ok(obj(vec![("interface", Value::String(ifname)), ("status", Value::String("rolled_back".into()))]))
+                                    }
+                                    Err(e) => {
+                                        st.audit.record(cid, "aegis-web", "ipc", "network_rollback", &ifname, "err", &e);
+                                        make_err(format!("network rollback failed: {e}"))
+                                    }
                                 }
-                                st.audit.record(cid, "aegis-web", "ipc", "network_rollback", &ifname, "ok", "restored");
-                                make_ok(obj(vec![("interface", Value::String(ifname)), ("status", Value::String("rolled_back".into()))]))
                             }
                         }
                     }
@@ -1426,10 +1426,15 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
                             let exp = now + timeout_secs;
                             let tx_id = format!("tx-{now}-{}", cfg.name);
                             let boot_id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default().trim().to_string();
+                            let kernel_snap = match snapshot_kernel_iface(&cfg.name) {
+                                Ok(s) => s,
+                                Err(e) => return make_err(format!("pre-mutation kernel snapshot failed: {e}")),
+                            };
                             let meta = obj(vec![
                                 ("interface", Value::String(cfg.name.clone())),
                                 ("prev_exists", Value::Bool(prev_exists)),
                                 ("timestamp", Value::Number(now as f64)),
+                                ("kernel_snapshot", kernel_snap.to_json()),
                             ]);
                             if let Err(e) = aegis::store::atomic_write_file(&rb_dir.join("last.json"), meta.to_json_string().as_bytes(), Some(0o600)) {
                                 return make_err(format!("rollback metadata write failed: {e}"));
@@ -1443,12 +1448,13 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
                                 ("confirm_timeout_secs", Value::Number(timeout_secs as f64)),
                                 ("prev_exists", Value::Bool(prev_exists)),
                                 ("boot_id", Value::String(boot_id)),
+                                ("kernel_snapshot", kernel_snap.to_json()),
                             ]);
                             if let Err(e) = aegis::store::atomic_write_file(&tx_p, tx_obj.to_json_string().as_bytes(), Some(0o600)) {
                                 return make_err(format!("tx journal write failed: {e}"));
                             }
                             if let Err(e) = aegis::store::atomic_write_file(&cfg_path, rendered.as_bytes(), Some(0o644)) {
-                                execute_tx_rollback(&tx_id, &cfg.name, now, exp, timeout_secs, prev_exists);
+                                execute_tx_rollback(&tx_id, &cfg.name, now, exp, timeout_secs, prev_exists, Some(&kernel_snap));
                                 make_err(format!("write failed (rolled back): {e}"))
                             } else {
                                 let run_ip = |args: &[&str]| -> Result<(), String> {
@@ -1474,11 +1480,11 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
                                     }
                                 }
                                 if let Some(e) = ip_err {
-                                    execute_tx_rollback(&tx_id, &cfg.name, now, exp, timeout_secs, prev_exists);
+                                    execute_tx_rollback(&tx_id, &cfg.name, now, exp, timeout_secs, prev_exists, Some(&kernel_snap));
                                     st.audit.record(cid, "aegis-web", "ipc", "network_tx_apply", &cfg.name, "rollback", &e);
                                     make_err(format!("network command failed (rolled back): {e}"))
                                 } else {
-                                    spawn_tx_watchdog(tx_id, cfg.name.clone(), now, exp, timeout_secs, prev_exists);
+                                    spawn_tx_watchdog(tx_id, cfg.name.clone(), now, exp, timeout_secs, prev_exists, Some(kernel_snap));
                                     st.audit.record(cid, "aegis-web", "ipc", "network_tx_apply", &cfg.name, "ok", "awaiting_confirm");
                                     make_ok(tx_obj)
                                 }
@@ -1794,29 +1800,201 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
     let _ = writeln!(stream, "{}", resp.to_json_string());
 }
 
-fn execute_tx_rollback(tx_id: &str, ifname: &str, now: u64, exp: u64, timeout_secs: u64, prev_exists: bool) {
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct KernelIfaceSnapshot {
+    mtu: u32,
+    up: bool,
+    ipv4: Vec<String>,
+    ipv6: Vec<String>,
+}
+
+impl KernelIfaceSnapshot {
+    fn to_json(&self) -> Value {
+        obj(vec![
+            ("mtu", Value::Number(self.mtu as f64)),
+            ("up", Value::Bool(self.up)),
+            ("ipv4", Value::Array(self.ipv4.iter().cloned().map(Value::String).collect())),
+            ("ipv6", Value::Array(self.ipv6.iter().cloned().map(Value::String).collect())),
+        ])
+    }
+
+    fn from_json(v: &Value) -> Option<Self> {
+        let mtu = v.get_u64("mtu").unwrap_or(1500) as u32;
+        let up = v.get_bool("up").unwrap_or(true);
+        let ipv4 = v
+            .get("ipv4")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+        let ipv6 = v
+            .get("ipv6")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+        Some(Self { mtu, up, ipv4, ipv6 })
+    }
+}
+
+fn parse_ip_j_addrs(raw: &str) -> Vec<String> {
+    let Ok(Value::Array(ifaces)) = aegis::json::parse(raw) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for iface in ifaces {
+        if let Some(Value::Array(addrs)) = iface.get("addr_info") {
+            for a in addrs {
+                if let (Some(local), Some(prefix)) = (a.get_str("local"), a.get_u64("prefixlen")) {
+                    out.push(format!("{local}/{prefix}"));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn parse_ip_j_link(raw: &str) -> Option<(u32, bool)> {
+    let Ok(Value::Array(ifaces)) = aegis::json::parse(raw) else {
+        return None;
+    };
+    let first = ifaces.first()?;
+    let mtu = first.get_u64("mtu").unwrap_or(1500) as u32;
+    let up = first
+        .get("flags")
+        .and_then(Value::as_array)
+        .map(|f| f.iter().any(|x| x.as_str() == Some("UP")))
+        .unwrap_or(false);
+    Some((mtu, up))
+}
+
+fn snapshot_kernel_iface(ifname: &str) -> Result<KernelIfaceSnapshot, String> {
+    let link_out = std::process::Command::new("/usr/sbin/ip")
+        .args(["-j", "link", "show", "dev", ifname])
+        .output()
+        .map_err(|e| format!("ip link show failed: {e}"))?;
+    if !link_out.status.success() {
+        return Err(format!("interface '{ifname}' not found: {}", String::from_utf8_lossy(&link_out.stderr).trim()));
+    }
+    let (mtu, up) = parse_ip_j_link(&String::from_utf8_lossy(&link_out.stdout))
+        .ok_or_else(|| format!("unable to parse link state for '{ifname}'"))?;
+    let v4_out = std::process::Command::new("/usr/sbin/ip")
+        .args(["-j", "-4", "addr", "show", "dev", ifname])
+        .output()
+        .map_err(|e| format!("ip -4 addr show failed: {e}"))?;
+    let ipv4 = if v4_out.status.success() {
+        parse_ip_j_addrs(&String::from_utf8_lossy(&v4_out.stdout))
+    } else {
+        Vec::new()
+    };
+    let v6_out = std::process::Command::new("/usr/sbin/ip")
+        .args(["-j", "-6", "addr", "show", "dev", ifname, "scope", "global"])
+        .output()
+        .map_err(|e| format!("ip -6 addr show failed: {e}"))?;
+    let ipv6 = if v6_out.status.success() {
+        parse_ip_j_addrs(&String::from_utf8_lossy(&v6_out.stdout))
+    } else {
+        Vec::new()
+    };
+    Ok(KernelIfaceSnapshot { mtu, up, ipv4, ipv6 })
+}
+
+fn run_ip_checked(args: &[&str]) -> Result<(), String> {
+    let o = std::process::Command::new("/usr/sbin/ip")
+        .args(args)
+        .output()
+        .map_err(|e| format!("ip {:?} spawn failed: {e}", args))?;
+    if o.status.success() {
+        Ok(())
+    } else {
+        Err(format!("ip {:?} failed: {}", args, String::from_utf8_lossy(&o.stderr).trim()))
+    }
+}
+
+fn restore_kernel_iface(
+    ifname: &str,
+    snap: Option<&KernelIfaceSnapshot>,
+    prev_exists: bool,
+) -> Result<(), String> {
     let cp = std::path::Path::new("/etc/network/interfaces.d").join(format!("aegis-{ifname}.cfg"));
     let bp = std::path::Path::new("/var/lib/aegis/network_rollback").join(format!("aegis-{ifname}.cfg.bak"));
     if prev_exists && bp.exists() {
-        let _ = std::fs::copy(&bp, &cp);
+        std::fs::copy(&bp, &cp).map_err(|e| format!("failed to restore backup config: {e}"))?;
         let _ = std::process::Command::new("ifdown").arg(ifname).output();
         let _ = std::process::Command::new("ifup").arg(ifname).output();
-    } else {
-        let _ = std::fs::remove_file(&cp);
-        let _ = std::process::Command::new("/usr/sbin/ip").args(["-4", "addr", "flush", "dev", ifname]).output();
+    } else if cp.exists() {
+        std::fs::remove_file(&cp).map_err(|e| format!("failed to remove temporary config: {e}"))?;
     }
-    let rb = obj(vec![
+
+    if let Some(s) = snap {
+        let state_arg = if s.up { "up" } else { "down" };
+        let mtu_arg = s.mtu.to_string();
+        run_ip_checked(&["link", "set", "dev", ifname, "mtu", &mtu_arg, state_arg])?;
+        run_ip_checked(&["-4", "addr", "flush", "dev", ifname])?;
+        for cidr in &s.ipv4 {
+            run_ip_checked(&["addr", "add", cidr, "dev", ifname])?;
+        }
+        run_ip_checked(&["-6", "addr", "flush", "dev", ifname, "scope", "global"])?;
+        for cidr in &s.ipv6 {
+            run_ip_checked(&["-6", "addr", "add", cidr, "dev", ifname])?;
+        }
+        // Verify actual post-rollback kernel state matches snapshot
+        let after = snapshot_kernel_iface(ifname)?;
+        if after.mtu != s.mtu {
+            return Err(format!("post-rollback MTU mismatch: expected {}, got {}", s.mtu, after.mtu));
+        }
+        for cidr in &s.ipv4 {
+            if !after.ipv4.contains(cidr) {
+                return Err(format!("post-rollback IPv4 {cidr} missing on {ifname}"));
+            }
+        }
+    } else if !prev_exists {
+        run_ip_checked(&["-4", "addr", "flush", "dev", ifname])?;
+    }
+    Ok(())
+}
+
+fn execute_tx_rollback(
+    tx_id: &str,
+    ifname: &str,
+    now: u64,
+    exp: u64,
+    timeout_secs: u64,
+    prev_exists: bool,
+    snap: Option<&KernelIfaceSnapshot>,
+) {
+    let res = restore_kernel_iface(ifname, snap, prev_exists);
+    let (status, err_msg) = match res {
+        Ok(()) => ("rolled_back", None),
+        Err(e) => ("rollback_failed", Some(e)),
+    };
+    let mut fields = vec![
         ("tx_id", Value::String(tx_id.into())),
         ("interface", Value::String(ifname.into())),
-        ("status", Value::String("rolled_back".into())),
+        ("status", Value::String(status.into())),
         ("started_at", Value::Number(now as f64)),
         ("expires_at", Value::Number(exp as f64)),
         ("confirm_timeout_secs", Value::Number(timeout_secs as f64)),
-    ]);
-    let _ = aegis::store::atomic_write_file(std::path::Path::new("/var/lib/aegis/network_rollback/tx.json"), rb.to_json_string().as_bytes(), Some(0o600));
+    ];
+    if let Some(e) = err_msg {
+        eprintln!("aegis-fw-agent: network tx {tx_id} rollback failed on {ifname}: {e}");
+        fields.push(("error", Value::String(e)));
+    }
+    let rb = obj(fields);
+    let _ = aegis::store::atomic_write_file(
+        std::path::Path::new("/var/lib/aegis/network_rollback/tx.json"),
+        rb.to_json_string().as_bytes(),
+        Some(0o600),
+    );
 }
 
-fn spawn_tx_watchdog(tx_id: String, ifname: String, started_at: u64, exp: u64, timeout_secs: u64, prev_exists: bool) {
+fn spawn_tx_watchdog(
+    tx_id: String,
+    ifname: String,
+    started_at: u64,
+    exp: u64,
+    timeout_secs: u64,
+    prev_exists: bool,
+    snap: Option<KernelIfaceSnapshot>,
+) {
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(std::time::Duration::from_secs(1));
@@ -1825,7 +2003,7 @@ fn spawn_tx_watchdog(tx_id: String, ifname: String, started_at: u64, exp: u64, t
             if cur.get_str("tx_id") != Some(tx_id.as_str()) { break; }
             if cur.get_str("status") != Some("awaiting_confirm") { break; }
             if aegis::auth::now_epoch() >= exp {
-                execute_tx_rollback(&tx_id, &ifname, started_at, exp, timeout_secs, prev_exists);
+                execute_tx_rollback(&tx_id, &ifname, started_at, exp, timeout_secs, prev_exists, snap.as_ref());
                 break;
             }
         }
@@ -1843,15 +2021,16 @@ fn resume_or_rollback_tx(is_restore: bool) {
     let exp = cur.get_u64("expires_at").unwrap_or(0);
     let timeout_secs = cur.get_u64("confirm_timeout_secs").unwrap_or(90);
     let prev_exists = cur.get_bool("prev_exists").unwrap_or(false);
+    let snap = cur.get("kernel_snapshot").and_then(KernelIfaceSnapshot::from_json);
     let cur_boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default().trim().to_string();
     let tx_boot = cur.get_str("boot_id").unwrap_or("");
     let rebooted = !tx_boot.is_empty() && !cur_boot.is_empty() && tx_boot != cur_boot;
     if rebooted || aegis::auth::now_epoch() >= exp {
         eprintln!("aegis-fw-agent: rolling back unconfirmed network tx {tx_id} on {ifname} (rebooted={rebooted})");
-        execute_tx_rollback(&tx_id, &ifname, started_at, exp, timeout_secs, prev_exists);
+        execute_tx_rollback(&tx_id, &ifname, started_at, exp, timeout_secs, prev_exists, snap.as_ref());
     } else if !is_restore {
         eprintln!("aegis-fw-agent: resuming network tx watchdog {tx_id} on {ifname}");
-        spawn_tx_watchdog(tx_id, ifname, started_at, exp, timeout_secs, prev_exists);
+        spawn_tx_watchdog(tx_id, ifname, started_at, exp, timeout_secs, prev_exists, snap);
     }
 }
 
@@ -1952,4 +2131,25 @@ fn main() -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_ip_j_link_and_addrs_and_roundtrips_snapshot() {
+        let link_json = r#"[{"ifname":"dummy0","mtu":1420,"flags":["BROADCAST","NOARP","UP","LOWER_UP"]}]"#;
+        let addr_json = r#"[{"ifname":"dummy0","addr_info":[{"family":"inet","local":"192.0.2.222","prefixlen":32}]}]"#;
+        assert_eq!(parse_ip_j_link(link_json), Some((1420, true)));
+        assert_eq!(parse_ip_j_addrs(addr_json), vec!["192.0.2.222/32".to_string()]);
+        let snap = KernelIfaceSnapshot {
+            mtu: 1420,
+            up: true,
+            ipv4: vec!["192.0.2.222/32".into()],
+            ipv6: vec![],
+        };
+        let rt = KernelIfaceSnapshot::from_json(&snap.to_json()).unwrap();
+        assert_eq!(rt, snap);
+    }
 }

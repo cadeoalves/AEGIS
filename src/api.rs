@@ -462,6 +462,7 @@ fn read_disk_usage(mount: &str) -> Value {
 struct HttpRequest {
     method: String,
     path: String,
+    query: String,
     headers: BTreeMap<String, String>,
     body: Vec<u8>,
 }
@@ -474,11 +475,9 @@ fn parse_http(raw: &[u8]) -> Option<HttpRequest> {
     let mut parts = req_line.split_whitespace();
     let method = parts.next()?.to_string();
     let full_target = parts.next()?;
-    let path = full_target
-        .split('?')
-        .next()
-        .unwrap_or("/")
-        .to_string();
+    let (path, query) = full_target.split_once('?').unwrap_or((full_target, ""));
+    let path = path.to_string();
+    let query = query.to_string();
     let mut headers = BTreeMap::new();
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
@@ -489,6 +488,7 @@ fn parse_http(raw: &[u8]) -> Option<HttpRequest> {
     Some(HttpRequest {
         method,
         path,
+        query,
         headers,
         body,
     })
@@ -1423,7 +1423,7 @@ fn route_api(
             }
             let u = crate::updater::Updater::default_system();
             u.reconcile_stale_progress();
-            let tx_id = req.path.split_once('?').and_then(|(_, q)| {
+            let tx_id = Some(req.query.as_str()).and_then(|q| {
                 q.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == "tx_id").map(|(_, v)| v.to_string()))
             });
             let prog = Value::Object(u.read_json_obj(&u.progress_path()));
@@ -4991,7 +4991,7 @@ fn route_api(
             if !sess.role.can_read_audit() {
                 return ("403 Forbidden", obj(vec![("error", Value::String("insufficient role".into()))]));
             }
-            let qs = req.path.split_once('?').map(|(_, q)| q).unwrap_or("");
+            let qs = req.query.as_str();
             let qp = |k: &str| qs.split('&').find_map(|kv| kv.split_once('=').filter(|(a, _)| *a == k).map(|(_, v)| v.to_string()));
             let page = qp("page").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1);
             let limit = qp("limit").and_then(|v| v.parse::<usize>().ok()).unwrap_or(100);
@@ -5520,7 +5520,7 @@ fn route_api(
         }
         ("GET", "/api/v1/system/apt/inventory") => {
             if let Err(e) = require_auth(st, req, false) { return e; }
-            let q = req.path.split_once('?').and_then(|(_, qs)| qs.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == "q").map(|(_, v)| v.to_string()))).unwrap_or_default();
+            let q = Some(req.query.as_str()).and_then(|qs| qs.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == "q").map(|(_, v)| v.to_string()))).unwrap_or_default();
             let pkg_sock = std::path::PathBuf::from("/run/aegis/pkg-agent.sock");
             if !pkg_sock.exists() { return ("503 Service Unavailable", obj(vec![("error", Value::String("aegis-pkg daemon unavailable".into()))])); }
             match crate::ipc::call_agent(&pkg_sock, &obj(vec![
@@ -5535,7 +5535,7 @@ fn route_api(
         }
         ("GET", "/api/v1/system/apt/depends") => {
             if let Err(e) = require_auth(st, req, false) { return e; }
-            let pkg = req.path.split_once('?').and_then(|(_, qs)| qs.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == "package").map(|(_, v)| v.to_string()))).unwrap_or_default();
+            let pkg = Some(req.query.as_str()).and_then(|qs| qs.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == "package").map(|(_, v)| v.to_string()))).unwrap_or_default();
             let pkg_sock = std::path::PathBuf::from("/run/aegis/pkg-agent.sock");
             if !pkg_sock.exists() { return ("503 Service Unavailable", obj(vec![("error", Value::String("aegis-pkg daemon unavailable".into()))])); }
             match crate::ipc::call_agent(&pkg_sock, &obj(vec![
@@ -5550,7 +5550,7 @@ fn route_api(
         }
         ("GET", "/api/v1/system/apt/changelog") => {
             if let Err(e) = require_auth(st, req, false) { return e; }
-            let pkg = req.path.split_once('?').and_then(|(_, qs)| qs.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == "package").map(|(_, v)| v.to_string()))).unwrap_or_default();
+            let pkg = Some(req.query.as_str()).and_then(|qs| qs.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == "package").map(|(_, v)| v.to_string()))).unwrap_or_default();
             let pkg_sock = std::path::PathBuf::from("/run/aegis/pkg-agent.sock");
             if !pkg_sock.exists() { return ("503 Service Unavailable", obj(vec![("error", Value::String("aegis-pkg daemon unavailable".into()))])); }
             match crate::ipc::call_agent(&pkg_sock, &obj(vec![
@@ -5631,7 +5631,7 @@ fn route_api(
         }
         ("GET", "/api/v1/system/apt/search") => {
             if let Err(e) = require_auth(st, req, false) { return e; }
-            let q = req.path.split_once('?').and_then(|(_, qs)| {
+            let q = Some(req.query.as_str()).and_then(|qs| {
                 qs.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == "q").map(|(_, v)| v.to_string()))
             }).unwrap_or_default();
             let pkg_sock = std::path::PathBuf::from("/run/aegis/pkg-agent.sock");
@@ -6524,7 +6524,7 @@ fn route_api(
         }
         ("GET", "/api/v1/logs") => {
             if let Err(e) = require_auth(st, req, false) { return e; }
-            let qs = req.path.split_once('?').map(|(_, q)| q).unwrap_or("");
+            let qs = req.query.as_str();
             let mut unit = String::from("all");
             let mut sev = String::from("ALL");
             let mut filter = String::new();
@@ -6580,7 +6580,7 @@ fn route_api(
             let Some(ref sock) = st.fw_socket else {
                 return ("503 Service Unavailable", obj(vec![("error", Value::String("fw-agent unavailable".into()))]));
             };
-            let qs = req.path.split_once('?').map(|(_, q)| q).unwrap_or("");
+            let qs = req.query.as_str();
             let mut filter = String::new();
             let mut limit = 100u64;
             for kv in qs.split('&') {
@@ -6842,3 +6842,16 @@ fn list_download_artifacts() -> Value {
     obj(vec![("total", Value::Number(items.len() as f64)), ("artifacts", Value::Array(items))])
 }
 
+
+#[cfg(test)]
+mod request_query_tests {
+    use super::*;
+    #[test]
+    fn request_path_and_query_are_preserved_separately() {
+        let r = parse_http(b"GET /api/v1/avi/findings?page=2&limit=10 HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+        assert_eq!(r.path, "/api/v1/avi/findings");
+        assert_eq!(r.query, "page=2&limit=10");
+        let r = parse_http(b"GET /api/v1/system/apt/inventory HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+        assert!(r.query.is_empty());
+    }
+}

@@ -1,46 +1,22 @@
-# AEGIS AI Firewall `v0.9.2-rc.1` Release Notes
+# AEGIS AI Firewall `v0.9.2-rc.2` Release Notes
 
 **EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE**
 
 ## Summary
-`v0.9.2-rc.1` consolidates Phase 22.4 and Phase 22.5 engineering closures across the Native Update Center, Debian Package & Kernel Management, AEGIS Vulnerability Intelligence (AVI), Network Control Plane safety, Recovery Console ownership, Monitoring/Reports, and 6-locale Web Admin UI.
+`v0.9.2-rc.2` resolves the critical findings from Phase 22.5 independent homologation (`STABLE_1_0_HOMOLOGATION_RUN_01.md`) and includes all Phase 22.4/22.5 improvements across Update Center, Debian/Kernel Management, AVI, Network Control Plane, and Auth.
 
-## What's Included
+## Key Fixes in `v0.9.2-rc.2`
+- **Full Kernel Interface Rollback (`src/bin/aegis-fw-agent.rs`)**: Captures live kernel `mtu`, `up/down`, IPv4, and global IPv6 addresses prior to `network_tx_apply` and `network_rollback`, restores both `ifupdown` config and kernel state, and verifies post-rollback MTU/IPv4 parity.
+- **Authoritative Version Reconciliation (`build.rs`)**: Tracks `AEGIS_BUILD_VERSION` and `AEGIS_GIT_COMMIT` so `running_app_version`, `installed_package_version`, `frontend_build_version`, and `updater_agent_version` reconcile (`consistent: true`).
+- **AVI Query Pagination & Unfiltered APT Inventory (`src/api.rs`, `src/ipc.rs`)**: Preserves HTTP query parameters separately from route paths (`page=1` vs `page=2` disjoint) and allows unfiltered Debian package inventory (`HTTP 200`).
 
-### Native Update Center
-- Fix for AGP downloads stalling at 10% with 0 downloaded bytes (`last_byte_activity_at` tracking instead of blind heartbeat updates).
-- 25-second download inactivity/stall detection with automatic `curl` termination and bounded retry backoff.
-- Resumable `.part` + `.part.meta` downloads (`-C -`) for matching verified manifest transactions.
-- Safe pre-install cancellation (`POST /api/v1/updates/cancel`) before installation begins.
-- Stale dead-PID lock recovery (`lock_pid_is_stale` + `reconcile_stale_progress`).
-- Compact, collapsible real-time installation console that opens immediately on install acceptance with localized timestamps and reconnect status.
-- Dashboard update notifications showing pending Debian packages, security updates, kernel status, AVI CVE counts, and last verification timestamp.
+## Verification Evidence
+- **Rust Test Suite (`aegis-rust-test:latest` with `argon2`):** `123 passed, 0 failed, 0 skipped`.
+- **Frontend:** `vue-tsc --noEmit` + `check-i18n.mjs` (`6` locales, `0` hardcoded strings) + `vite build` PASS.
+- **Live QA Appliance Validation:** Interface rollback (`192.0.2.222/32` MTU `1420` restored), AVI pagination (`DISJOINT=True`, `614` unique CVEs), APT inventory (`HTTP 200`, `250` packages), version reconciliation (`consistent: true`), authenticated Chrome CDP online upgrade (`0.9.2-rc.1.qa.6 -> 0.9.2-rc.1.qa.7`), isolated client DHCP/VLAN (`0%` packet loss), and HA VIP failover (`25/25` pkts, `0%` loss).
 
-### Debian Administration
-- Paginated/searchable installed package inventory (`GET /api/v1/system/apt/inventory`).
-- Package dependency and reverse-dependency inspection (`GET /api/v1/system/apt/depends`).
-- Package changelog retrieval (`GET /api/v1/system/apt/changelog`).
-- Debian 13 `trixie-security` repository template (`packaging/apt/debian-security.sources`), availability/signature testing (`POST /api/v1/system/repos/test`), and rejection of unsigned (`trusted=yes`) sources.
-- Essential package removal protection (`APT_PROTECTED_PKGS`) and service restart impact estimation.
-- Kernel management compatibility checks (`nf_tables`, `wireguard`, `nfnetlink_queue`, `8021q`, `bonding`, `bridge`, `ebpf_xdp_supported`), reboot scheduling, and GRUB default selection while protecting the running and recovery kernels.
-
-### AEGIS Vulnerability Intelligence (AVI)
-- Debian Security Tracker correlation with pagination, search, state filtering, and severity filtering.
-- Unique active CVE counts, fix-available counts, and kernel vulnerability identification.
-- All 8 finding states (`AFFECTED`, `FIX_AVAILABLE`, `FIXED`, `NOT_AFFECTED`, `UNDER_INVESTIGATION`, `UNKNOWN`, `STALE`, `ACCEPTED_RISK`).
-- Persistent accepted-risk workflow (`POST /api/v1/avi/accept-risk`).
-- Package remediation plan generation (`GET /api/v1/avi/remediation-plan`).
-- Configurable 7-connector registry (`GET/POST /api/v1/avi/connectors`).
-- Grounded AI-assisted vulnerability analysis (`POST /api/v1/avi/ai-analyze`).
-
-### Networking and Security
-- Closed `network_tx_apply` transaction crash window by persisting `last.json` and `tx.json` before mutating `/etc/network/interfaces.d` or running `ip` commands.
-- Simultaneous transaction lock guard, removal of silent empty-render fallbacks, and strict exit-status checking on all `ip` commands with automatic rollback.
-- Fixed `aegis-console` root-owned `users.json` defect by preserving existing/service ownership (`uid`/`gid`) and `0o600` permissions.
-- Full 120/120 Rust test pass including Argon2id MFA login, replay protection, and recovery code validation.
-- AVI and AGP OpenMetrics gauges (`aegis_avi_*`, `aegis_agp_update_available`) and enriched report summaries.
-- Six-language Web Admin UI (`en-US`, `pt-BR`, `pt-PT`, `es-ES`, `de-DE`, `fr-FR`) with 6 dedicated `System` sidebar views.
-
-## Verification Status (Implemented vs. Operationally Validated)
-- **Verified in Build/Test Environment:** `120/120` Rust workspace tests (`0` skipped), `cargo build --workspace --release --locked` (`15` binaries), `vue-tsc --noEmit`, `check-i18n.mjs` (`6` locales, `0` hardcoded strings) + `vite build`, `tests/lab/agp-local-transaction.sh` (`LOCAL_SIGNED_INSTALL_ROLLBACK_TAMPER=PASS`), and `SECRET_SCAN=CLEAN`.
-- **Pending Live Appliance Validation:** End-to-end GitHub AGP online download on QA appliance, live Debian/kernel upgrade reboot, live AVI feed remediation, multi-VM network/HA data-plane tests, and authenticated browser QA remain pending external lab credentials.
+## Remaining Gates Before Stable `1.0.0`
+- Continuous 72-hour data-plane stability soak (started `2026-12-28T15:21:55Z`).
+- Live Debian/kernel package upgrade against an authorized signed mirror.
+- Clean interactive ISO installation on disposable VM.
+- Multi-host physical HA validation.

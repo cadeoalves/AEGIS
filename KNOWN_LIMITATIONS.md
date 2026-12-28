@@ -1,4 +1,4 @@
-# Known Limitations — AEGIS `v0.9.2-rc.1`
+# Known Limitations — AEGIS `v0.9.2-rc.2`
 
 **EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE**
 

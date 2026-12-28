@@ -321,7 +321,11 @@ pub fn parse_pkg_ipc_request(req: &Value) -> Result<PkgIpcRequest, (&'static str
                     }
                 }
                 AptCtlAction::Search | AptCtlAction::Inventory => {
-                    let q = query.as_deref().ok_or(("ERR_MISSING_PARAM", "missing required 'query' parameter".to_string()))?;
+                    let q = match (action == AptCtlAction::Inventory, query.as_deref()) {
+                        (_, Some(q)) => q,
+                        (true, None) => "",
+                        (false, None) => return Err(("ERR_MISSING_PARAM", "missing required 'query' parameter".to_string())),
+                    };
                     if q.len() > 64 || !q.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'+' | b'.' | b'_')) {
                         return Err(("ERR_INVALID_REQUEST", "invalid package search query".to_string()));
                     }
@@ -490,6 +494,22 @@ mod tests {
         // 7. Missing op never falls back to apt_ctl
         let no_op = obj(vec![("action", Value::String("install".into()))]);
         assert_eq!(parse_pkg_ipc_request(&no_op).unwrap_err().0, "ERR_MISSING_PARAM");
+    }
+
+    #[test]
+    fn apt_inventory_accepts_empty_query_but_search_requires_query() {
+        let inventory = obj(vec![
+            ("op", Value::String("apt_ctl".into())),
+            ("action", Value::String("inventory".into())),
+            ("query", Value::String("".into())),
+        ]);
+        assert!(parse_pkg_ipc_request(&inventory).is_ok());
+        let search = obj(vec![
+            ("op", Value::String("apt_ctl".into())),
+            ("action", Value::String("search".into())),
+            ("query", Value::String("".into())),
+        ]);
+        assert!(parse_pkg_ipc_request(&search).is_err());
     }
 
 }

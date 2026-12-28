@@ -1,3 +1,10 @@
+## [0.9.2-rc.2] - 2026-12-28 (EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE)
+### Fixed & Validated
+- **Kernel Interface Rollback (`src/bin/aegis-fw-agent.rs`)**: Added pre-mutation kernel link snapshot (`mtu`, `up/down`, `ipv4`, `ipv6`) and verified post-rollback restoration; validated live on QA VM (`192.0.2.222/32` MTU `1420` -> `192.0.2.223/32` MTU `1400` -> auto-rollback -> `192.0.2.222/32` MTU `1420`).
+- **Version Reconciliation (`build.rs`)**: Tracked `AEGIS_BUILD_VERSION` and `AEGIS_GIT_COMMIT` at compile time; validated `consistent: true` on QA VM.
+- **AVI Pagination & APT Inventory (`src/api.rs`, `src/ipc.rs`)**: Preserved HTTP query strings on API routes (disjoint CVE pages validated live) and allowed unfiltered `apt_ctl` inventory (`HTTP 200`, 250 packages).
+- **Online Browser Upgrade & Lab Connectivity**: Validated Chrome CDP authenticated online upgrade (`0.9.2-rc.1.qa.6 -> 0.9.2-rc.1.qa.7`), VM 112 DHCPv4 restoration (`10.77.77.116/24`), VLAN 77 (`0%` loss), and HA VIP failover (`25/25` pkts, `0%` loss).
+
 ## [0.9.2-rc.1] - 2026-12-28 (EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE)
 ### Added & Fixed
 - **Native Update Center**: Fixed 10% / 0-byte stall (`last_byte_activity_at` tracking, 25s stall detection & retry), added resumable `.part` downloads, pre-install cancellation (`POST /api/v1/updates/cancel`), stale dead-PID lock recovery, auto-opening console with localized timestamps, and Dashboard update/Debian/kernel/AVI summary.
