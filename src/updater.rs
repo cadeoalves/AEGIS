@@ -1110,6 +1110,13 @@ impl Updater {
         self.record_progress(7, "migrating_configuration", &manifest.version, 0, 0, true, "Preserving and migrating appliance configuration");
         let _ = fs::copy(staged.join("manifest.json"), self.state_dir.join("installed_manifest.json"));
         if self.restart_services {
+            if !Path::new("/usr/bin/ping").exists() && !Path::new("/bin/ping").exists() {
+                let _ = Command::new("apt-get").args(["update", "-qq"]).status();
+                let _ = Command::new("apt-get")
+                    .env("DEBIAN_FRONTEND", "noninteractive")
+                    .args(["install", "-y", "--no-install-recommends", "iputils-ping"])
+                    .status();
+            }
             let sysctl_d = std::path::Path::new("/etc/sysctl.d");
             if sysctl_d.is_dir() {
                 let ping_conf = sysctl_d.join("99-aegis-ping.conf");

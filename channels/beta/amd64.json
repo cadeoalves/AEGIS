@@ -1,17 +1,17 @@
 {
-  "version": "0.9.2-rc.7",
-  "latest_version": "0.9.2-rc.7",
+  "version": "0.9.2-rc.8",
+  "latest_version": "0.9.2-rc.8",
   "channel": "beta",
   "architecture": "amd64",
-  "published_at": 1798477958,
-  "expires_at": 1801069958,
-  "commit": "a9aea6f",
+  "published_at": 1798478330,
+  "expires_at": 1801070330,
+  "commit": "feb86e4",
   "minimum_version": "0.6.0",
   "requires_reboot": false,
-  "manifest_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.7/manifest.json",
-  "signature_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.7/manifest.sig",
-  "download_url": "https://github.com/cadeoalves/AEGIS/releases/download/v0.9.2-rc.7/AEGIS-0.9.2-rc.7-amd64.agp",
-  "release_notes": "AEGIS v0.9.2-rc.7 (EXPERIMENTAL RELEASE \u2014 NOT CERTIFIED FOR PRODUCTION USE): Added Debian Full Upgrade action, unified dark terminal console for all update/package/kernel areas, system ping repair, and offline .agp upload fixes.",
-  "manifest_sig_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.7/manifest.sig",
-  "sha256": "183e74ef5ce0069a9a44c5785b5fbd9ee21a1392e89a514429add4f0822ff6f0"
+  "manifest_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.8/manifest.json",
+  "signature_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.8/manifest.sig",
+  "download_url": "https://github.com/cadeoalves/AEGIS/releases/download/v0.9.2-rc.8/AEGIS-0.9.2-rc.8-amd64.agp",
+  "release_notes": "AEGIS v0.9.2-rc.8 (EXPERIMENTAL RELEASE \u2014 NOT CERTIFIED FOR PRODUCTION USE): Auto-install iputils-ping on upgrade if missing, resolve diagnostic binary paths, plus Debian Full Upgrade and dark terminal console.",
+  "manifest_sig_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.8/manifest.sig",
+  "sha256": "00cd17e94d32427ea6b512782607365f91c5278a14d5b0fc36f6850110797fd4"
 }

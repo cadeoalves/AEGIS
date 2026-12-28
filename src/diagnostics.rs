@@ -49,8 +49,21 @@ pub fn list_interfaces() -> Vec<String> {
     out
 }
 
+fn resolve_bin(bin: &str) -> String {
+    if !bin.contains('/') {
+        for dir in ["/usr/bin", "/bin", "/usr/sbin", "/sbin"] {
+            let p = Path::new(dir).join(bin);
+            if p.exists() {
+                return p.display().to_string();
+            }
+        }
+    }
+    bin.to_string()
+}
+
 fn cmd_out(bin: &str, args: &[&str]) -> (bool, String) {
-    match Command::new(bin).args(args).output() {
+    let resolved = resolve_bin(bin);
+    match Command::new(&resolved).args(args).output() {
         Ok(o) => {
             let stdout = String::from_utf8_lossy(&o.stdout);
             let stderr = String::from_utf8_lossy(&o.stderr);

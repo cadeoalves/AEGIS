@@ -1,3 +1,11 @@
+## [0.9.2-rc.8] - 2026-12-28 (EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE)
+
+### Fixed
+- **Missing `ping` Binary on Upgraded Appliances (`updater.rs`, `diagnostics.rs`, `build-iso.sh`):**
+  - `aegis-updater` now automatically installs `iputils-ping` during platform upgrade when `/usr/bin/ping` and `/bin/ping` are missing (for appliances installed from earlier ISOs).
+  - `diagnostics::cmd_out` now resolves standard `/usr/bin`, `/bin`, `/usr/sbin`, `/sbin` paths explicitly.
+  - Added `dnsutils`, `tcpdump`, `traceroute`, and `ethtool` alongside `iputils-ping` in `scripts/build-iso.sh`.
+
 ## [0.9.2-rc.7] - 2026-12-28 (EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE)
 
 ### Added
