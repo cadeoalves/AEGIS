@@ -782,6 +782,8 @@ onUnmounted(stopUpdPoll)
         </div>
       </div>
 
+      <TabBar v-model="updTab" :tabs="updTabs" />
+
       <!-- REAL-TIME PROGRESS PANEL -->
       <div v-if="data?.progress?.active || ['failed', 'rolled_back', 'cancelled'].includes(progressPhase)" class="card mb-2" style="border-left:4px solid var(--im-accent)">
         <div class="card-hdr">
@@ -801,7 +803,7 @@ onUnmounted(stopUpdPoll)
       </div>
 
       <!-- MACOS DARK GRAPHITE LIVE UPDATE CONSOLE -->
-      <div v-if="filteredTxLogs.length || (data?.tx_logs || []).length || data?.progress?.active" class="mb-2" :style="conFullscreen ? 'position:fixed;inset:16px;z-index:1100;display:flex;flex-direction:column;border-radius:10px;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,0.6)' : 'border-radius:10px;overflow:hidden;border:1px solid #30343c'">
+      <div v-if="(updTab === 'aegis' || updTab === 'offline' || data?.progress?.active) && (filteredTxLogs.length || (data?.tx_logs || []).length || data?.progress?.active)" class="mb-2" :style="conFullscreen ? 'position:fixed;inset:16px;z-index:1100;display:flex;flex-direction:column;border-radius:10px;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,0.6)' : 'border-radius:10px;overflow:hidden;border:1px solid #30343c'">
         <div style="background:#1c1e22;color:#e5e7eb;padding:8px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border-bottom:1px solid #2d3139">
           <div class="flex" style="align-items:center;gap:8px">
             <span style="width:10px;height:10px;border-radius:50%;background:#ef4444;display:inline-block"></span>
@@ -838,7 +840,6 @@ onUnmounted(stopUpdPoll)
         </div>
       </div>
 
-      <TabBar v-model="updTab" :tabs="updTabs" />
       </template>
 
       <div v-if="updTab === 'overview'">

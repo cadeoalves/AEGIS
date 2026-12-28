@@ -1,3 +1,8 @@
+## [0.9.2-rc.12] - 2026-12-28 (EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE)
+
+### Changed
+- **Update Console Placement (`SystemView.vue`):** Moved `<TabBar>` above the Live Update Console and scoped the Live Update Console to the `AEGIS Updates` / `Offline Update` tabs (or active updates), keeping `Overview` and all other tabs clean.
+
 ## [0.9.2-rc.11] - 2026-12-28 (EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE)
 
 ### Changed

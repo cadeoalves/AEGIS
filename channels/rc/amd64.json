@@ -1,17 +1,17 @@
 {
-  "version": "0.9.2-rc.11",
-  "latest_version": "0.9.2-rc.11",
+  "version": "0.9.2-rc.12",
+  "latest_version": "0.9.2-rc.12",
   "channel": "rc",
   "architecture": "amd64",
-  "published_at": 1798479770,
-  "expires_at": 1801071770,
-  "commit": "ca834a4",
+  "published_at": 1798481476,
+  "expires_at": 1801073476,
+  "commit": "4bcdeb7",
   "minimum_version": "0.6.0",
   "requires_reboot": false,
-  "manifest_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.11/manifest.json",
-  "signature_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.11/manifest.sig",
-  "download_url": "https://github.com/cadeoalves/AEGIS/releases/download/v0.9.2-rc.11/AEGIS-0.9.2-rc.11-amd64.agp",
-  "release_notes": "AEGIS v0.9.2-rc.11 (EXPERIMENTAL RELEASE \u2014 NOT CERTIFIED FOR PRODUCTION USE): Isolate update modules cleanly and move HAProxy Load Balancer to standalone module.",
-  "manifest_sig_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.11/manifest.sig",
-  "sha256": "7b1eda1817e2237643b09b60ea90818cee74ebaa2229c7ce3199d468e77daa8f"
+  "manifest_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.12/manifest.json",
+  "signature_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.12/manifest.sig",
+  "download_url": "https://github.com/cadeoalves/AEGIS/releases/download/v0.9.2-rc.12/AEGIS-0.9.2-rc.12-amd64.agp",
+  "release_notes": "AEGIS v0.9.2-rc.12 (EXPERIMENTAL RELEASE \u2014 NOT CERTIFIED FOR PRODUCTION USE): Scoped Live Update Console below TabBar to AEGIS Updates & Offline tabs.",
+  "manifest_sig_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.12/manifest.sig",
+  "sha256": "241b146c9479ee52752725a646ab0a2daeba8315d8480f382226922073173428"
 }
