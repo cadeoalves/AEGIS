@@ -266,7 +266,7 @@ def perform_install(cfg, dry_run=False):
     (tgt / "etc/aegis/installer-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     # Ensure the installed OS enables firewall/web services and never launches the live installer
     run(["chroot", str(tgt), "systemctl", "disable", "aegis-live-boot.service"], check=False)
-    run(["chroot", str(tgt), "systemctl", "enable", "networking.service", "aegis-fw-agent.service", "aegis-web.service", "nginx.service"], check=False)
+    run(["chroot", str(tgt), "systemctl", "enable", "networking.service", "aegis-fw-agent.service", "aegis-web.service", "aegis-pkg.service", "nginx.service", "unbound.service", "dnsmasq.service", "chrony.service"], check=False)
     for unit_p in (tgt / "etc/systemd/system/aegis-live-boot.service", tgt / "etc/systemd/system/multi-user.target.wants/aegis-live-boot.service"):
         if unit_p.exists():
             unit_p.unlink()

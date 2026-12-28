@@ -67,7 +67,7 @@ chroot "$WORK/rootfs" bash -c "
   id -u aegis >/dev/null 2>&1 || useradd --system --home /var/lib/aegis --shell /usr/sbin/nologin aegis
   mkdir -p /var/lib/aegis/firewall /var/lib/aegis/backups /var/lib/aegis/active_defense /var/lib/aegis/adaptive_defense /var/lib/aegis/endpoint_guardian /var/lib/aegis/omnidefense /var/lib/aegis/updates /var/lib/aegis/tunnel_guardian /var/lib/aegis/dns_shield /var/lib/aegis/content_shield /var/lib/aegis/browser_shield /var/lib/aegis/vpn /var/lib/aegis/suricata /var/lib/aegis/lb /var/lib/aegis/captures /var/lib/aegis/network_rollback
   chown -R aegis:aegis /var/lib/aegis
-  systemctl disable aegis-fw-agent.service aegis-web.service nginx.service unbound.service dnsmasq.service chrony.service 2>/dev/null || true
+  systemctl disable aegis-fw-agent.service aegis-web.service aegis-pkg.service nginx.service unbound.service dnsmasq.service chrony.service 2>/dev/null || true
   systemctl enable aegis-live-boot.service || true
 "
 
