@@ -14,6 +14,8 @@ const loading = ref(false)
 const err = ref('')
 const autoRefresh = ref(true)
 const updStatus = ref<any>(null)
+const aptSummary = ref<any>(null)
+const aviSummary = ref<any>(null)
 let timer: number | null = null
 
 function openUpdates(tab: string) {
@@ -25,14 +27,18 @@ async function load() {
   loading.value = true
   err.value = ''
   try {
-    const [s, l, u] = await Promise.all([
+    const [s, l, u, apt, avi] = await Promise.all([
       apiPoll('/api/v1/asce/snapshot'),
       apiPoll('/api/v1/lab/monitor').catch(() => null),
       apiPoll('/api/v1/updates/status').catch(() => null),
+      apiPoll('/api/v1/system/apt/upgradable').catch(() => null),
+      apiPoll('/api/v1/avi/findings?limit=1').catch(() => null),
     ])
     snap.value = s
     lab.value = l
     updStatus.value = u
+    aptSummary.value = apt
+    aviSummary.value = avi
   } catch (e: any) {
     err.value = e.message || t('errors.network')
   } finally {
@@ -157,9 +163,17 @@ onUnmounted(() => { if (timer !== null) clearInterval(timer) })
           <div v-else-if="updStatus.check_meta?.repository_error" class="mono" style="font-size:11.5px;color:var(--im-err);margin-top:4px">
             {{ updStatus.check_meta.repository_error }}
           </div>
+          <div style="font-size:12px;color:var(--im-ink-muted);margin-top:4px;display:flex;gap:10px;flex-wrap:wrap">
+            <span>Debian: <strong>{{ (aptSummary?.upgradable || []).length }}</strong></span>
+            <span>Security: <strong>{{ (aptSummary?.upgradable || []).filter((x: any) => x.security).length }}</strong></span>
+            <span>Kernel: <strong>{{ (aptSummary?.upgradable || []).some((x: any) => String(x.package || '').startsWith('linux-image')) ? t('vw_dash.upd_kernel_pending') : t('vw_dash.upd_kernel_ok') }}</strong></span>
+            <span v-if="aviSummary?.unique_cves !== undefined">CVE: <strong>{{ aviSummary.unique_cves }}</strong></span>
+            <span v-if="updStatus.check_meta?.last_successful_check">{{ t('vw_dash.upd_last_verified') }}: {{ fmtLocaleDate(updStatus.check_meta.last_successful_check) }}</span>
+          </div>
         </div>
-        <div class="flex" style="gap:8px">
+        <div class="flex" style="gap:8px;flex-wrap:wrap">
           <button v-if="updStatus.state === 'AVAILABLE'" class="btn btn-sm btn-sec" @click="openUpdates('notes')">{{ t('vw_dash.upd_view_notes') }}</button>
+          <button class="btn btn-sm btn-sec" @click="emit('navigate', 'vulnerability-intel')">AVI</button>
           <button class="btn btn-sm btn-primary" @click="openUpdates(updStatus.state === 'AVAILABLE' ? 'plan' : 'overview')">{{ updStatus.state === 'AVAILABLE' ? t('vw_dash.upd_install_now') : t('vw_dash.upd_center_btn') }}</button>
         </div>
       </div>

@@ -955,6 +955,7 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
                     let mode = req.get_str("mode").unwrap_or("active-backup").trim();
                     let valid_name = !ifname.is_empty()
                         && ifname.len() <= 15
+                        && (576..=65535).contains(&mtu)
                         && aegis::policy::validate_interface_name(&ifname).is_ok()
                         && !matches!(ifname.as_str(), "ens18" | "ens19" | "ens20" | "eth0" | "lo");
                     if !valid_name {
@@ -1048,7 +1049,7 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
                     }
                 } else {
                 let parent = req.get_str("parent_if").unwrap_or("").trim();
-                let vid = req.get_u64("vlan_id").unwrap_or(0) as u16;
+                let vid = req.get_u64("vlan_id").unwrap_or(0);
                 let vlan_if = req.get_str("name").map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| format!("{parent}.{vid}"));
@@ -1056,6 +1057,8 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
                     && (1..=4094).contains(&vid)
                     && aegis::policy::validate_interface_name(parent).is_ok()
                     && vlan_if.len() <= 15
+                    && aegis::policy::validate_interface_name(&vlan_if).is_ok()
+                    && (576..=65535).contains(&mtu)
                     && !matches!(vlan_if.as_str(), "ens18" | "ens19" | "ens20" | "eth0" | "lo");
                 if !is_safe_vlan {
                     make_err("invalid or protected interface/VLAN parameters (1..4094)")
@@ -1116,6 +1119,7 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
                                         }
                                         Ok(io) => {
                                             let _ = std::process::Command::new("/usr/sbin/ip").args(["link", "del", &vlan_if]).output();
+                                            let _ = std::fs::remove_file(&ifup_p);
                                             let _ = std::fs::remove_file(&netdev_p);
                                             let _ = std::fs::remove_file(&network_p);
                                             make_err(format!("ip addr failed (rolled back): {}", String::from_utf8_lossy(&io.stderr).trim()))
@@ -1385,55 +1389,101 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
                         if let Err(e) = cfg.validate(&[]) {
                             make_err(e)
                         } else {
+                            (|| -> Value {
                             let rb_dir = std::path::Path::new("/var/lib/aegis/network_rollback");
-                            let _ = std::fs::create_dir_all(rb_dir);
+                            let tx_p = rb_dir.join("tx.json");
+                            if std::fs::read_to_string(&tx_p)
+                                .ok()
+                                .and_then(|s| aegis::json::parse(&s).ok())
+                                .and_then(|v| v.get_str("status").map(|s| s == "awaiting_confirm"))
+                                .unwrap_or(false)
+                            {
+                                return make_err("another network transaction is already awaiting confirmation");
+                            }
+                            let rendered = match aegis::network::render_ifupdown_iface(&cfg, &[]) {
+                                Ok(r) if !r.trim().is_empty() => r,
+                                Ok(_) => return make_err("rendered network configuration is empty"),
+                                Err(e) => return make_err(format!("network render failed: {e}")),
+                            };
+                            if let Err(e) = std::fs::create_dir_all(rb_dir) {
+                                return make_err(format!("rollback dir failed: {e}"));
+                            }
                             let ifd_dir = std::path::Path::new("/etc/network/interfaces.d");
-                            let _ = std::fs::create_dir_all(ifd_dir);
+                            if let Err(e) = std::fs::create_dir_all(ifd_dir) {
+                                return make_err(format!("interfaces.d dir failed: {e}"));
+                            }
                             let cfg_path = ifd_dir.join(format!("aegis-{}.cfg", cfg.name));
                             let bak_path = rb_dir.join(format!("aegis-{}.cfg.bak", cfg.name));
                             let prev_exists = cfg_path.exists();
                             if prev_exists {
-                                let _ = std::fs::copy(&cfg_path, &bak_path);
+                                if let Err(e) = std::fs::copy(&cfg_path, &bak_path) {
+                                    return make_err(format!("backup snapshot failed: {e}"));
+                                }
                             } else {
                                 let _ = std::fs::remove_file(&bak_path);
                             }
+                            let now = aegis::auth::now_epoch();
+                            let exp = now + timeout_secs;
+                            let tx_id = format!("tx-{now}-{}", cfg.name);
+                            let boot_id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default().trim().to_string();
                             let meta = obj(vec![
                                 ("interface", Value::String(cfg.name.clone())),
                                 ("prev_exists", Value::Bool(prev_exists)),
-                                ("timestamp", Value::Number(aegis::auth::now_epoch() as f64)),
+                                ("timestamp", Value::Number(now as f64)),
                             ]);
-                            let _ = aegis::store::atomic_write_file(&rb_dir.join("last.json"), meta.to_json_string().as_bytes(), Some(0o600));
-                            let rendered = aegis::network::render_ifupdown_iface(&cfg, &[]).unwrap_or_default();
+                            if let Err(e) = aegis::store::atomic_write_file(&rb_dir.join("last.json"), meta.to_json_string().as_bytes(), Some(0o600)) {
+                                return make_err(format!("rollback metadata write failed: {e}"));
+                            }
+                            let tx_obj = obj(vec![
+                                ("tx_id", Value::String(tx_id.clone())),
+                                ("interface", Value::String(cfg.name.clone())),
+                                ("status", Value::String("awaiting_confirm".into())),
+                                ("started_at", Value::Number(now as f64)),
+                                ("expires_at", Value::Number(exp as f64)),
+                                ("confirm_timeout_secs", Value::Number(timeout_secs as f64)),
+                                ("prev_exists", Value::Bool(prev_exists)),
+                                ("boot_id", Value::String(boot_id)),
+                            ]);
+                            if let Err(e) = aegis::store::atomic_write_file(&tx_p, tx_obj.to_json_string().as_bytes(), Some(0o600)) {
+                                return make_err(format!("tx journal write failed: {e}"));
+                            }
                             if let Err(e) = aegis::store::atomic_write_file(&cfg_path, rendered.as_bytes(), Some(0o644)) {
-                                make_err(format!("write failed: {e}"))
+                                execute_tx_rollback(&tx_id, &cfg.name, now, exp, timeout_secs, prev_exists);
+                                make_err(format!("write failed (rolled back): {e}"))
                             } else {
-                                let _ = std::process::Command::new("/usr/sbin/ip").args(["link", "set", "dev", &cfg.name, "mtu", &cfg.mtu.to_string(), if cfg.enabled { "up" } else { "down" }]).output();
-                                if cfg.enabled && cfg.ipv4_mode == "static" {
-                                    let _ = std::process::Command::new("/usr/sbin/ip").args(["-4", "addr", "flush", "dev", &cfg.name]).output();
-                                    for c in &cfg.ipv4_addresses {
-                                        let _ = std::process::Command::new("/usr/sbin/ip").args(["addr", "add", c, "dev", &cfg.name]).output();
+                                let run_ip = |args: &[&str]| -> Result<(), String> {
+                                    match std::process::Command::new("/usr/sbin/ip").args(args).output() {
+                                        Ok(o) if o.status.success() => Ok(()),
+                                        Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+                                        Err(e) => Err(e.to_string()),
+                                    }
+                                };
+                                let state_arg = if cfg.enabled { "up" } else { "down" };
+                                let mtu_arg = cfg.mtu.to_string();
+                                let mut ip_err: Option<String> = run_ip(&["link", "set", "dev", &cfg.name, "mtu", &mtu_arg, state_arg]).err();
+                                if ip_err.is_none() && cfg.enabled && cfg.ipv4_mode == "static" {
+                                    if let Err(e) = run_ip(&["-4", "addr", "flush", "dev", &cfg.name]) {
+                                        ip_err = Some(e);
+                                    } else {
+                                        for c in &cfg.ipv4_addresses {
+                                            if let Err(e) = run_ip(&["addr", "add", c, "dev", &cfg.name]) {
+                                                ip_err = Some(e);
+                                                break;
+                                            }
+                                        }
                                     }
                                 }
-                                let now = aegis::auth::now_epoch();
-                                let exp = now + timeout_secs;
-                                let tx_id = format!("tx-{now}-{}", cfg.name);
-                                let boot_id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default().trim().to_string();
-                                let tx_p = rb_dir.join("tx.json");
-                                let tx_obj = obj(vec![
-                                    ("tx_id", Value::String(tx_id.clone())),
-                                    ("interface", Value::String(cfg.name.clone())),
-                                    ("status", Value::String("awaiting_confirm".into())),
-                                    ("started_at", Value::Number(now as f64)),
-                                    ("expires_at", Value::Number(exp as f64)),
-                                    ("confirm_timeout_secs", Value::Number(timeout_secs as f64)),
-                                    ("prev_exists", Value::Bool(prev_exists)),
-                                    ("boot_id", Value::String(boot_id)),
-                                ]);
-                                let _ = aegis::store::atomic_write_file(&tx_p, tx_obj.to_json_string().as_bytes(), Some(0o600));
-                                spawn_tx_watchdog(tx_id, cfg.name.clone(), now, exp, timeout_secs, prev_exists);
-                                st.audit.record(cid, "aegis-web", "ipc", "network_tx_apply", &cfg.name, "ok", "awaiting_confirm");
-                                make_ok(tx_obj)
+                                if let Some(e) = ip_err {
+                                    execute_tx_rollback(&tx_id, &cfg.name, now, exp, timeout_secs, prev_exists);
+                                    st.audit.record(cid, "aegis-web", "ipc", "network_tx_apply", &cfg.name, "rollback", &e);
+                                    make_err(format!("network command failed (rolled back): {e}"))
+                                } else {
+                                    spawn_tx_watchdog(tx_id, cfg.name.clone(), now, exp, timeout_secs, prev_exists);
+                                    st.audit.record(cid, "aegis-web", "ipc", "network_tx_apply", &cfg.name, "ok", "awaiting_confirm");
+                                    make_ok(tx_obj)
+                                }
                             }
+                            })()
                         }
                     }
                 }

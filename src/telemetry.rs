@@ -290,6 +290,20 @@ pub fn render_openmetrics(version: &str, cluster_quorum_ok: bool, ti_count: usiz
     }
     out.push_str(&format!("# HELP aegis_cluster_quorum_ok Cluster quorum status\n# TYPE aegis_cluster_quorum_ok gauge\naegis_cluster_quorum_ok {}\n", if cluster_quorum_ok { 1 } else { 0 }));
     out.push_str(&format!("# HELP aegis_threat_intel_indicators Deduplicated TI indicators\n# TYPE aegis_threat_intel_indicators gauge\naegis_threat_intel_indicators {ti_count}\n"));
+    let avi = crate::avi::findings_query(1, 1, None, None, None);
+    let avi_ok = if avi.get_str("status") == Some("snapshot") { 1 } else { 0 };
+    let avi_unique = avi.get_u64("unique_cves").unwrap_or(0);
+    let avi_fix = avi.get_u64("fix_available_cves").unwrap_or(0);
+    let avi_kern = avi.get_u64("kernel_cves").unwrap_or(0);
+    let avi_age = avi.get_u64("age_seconds").unwrap_or(0);
+    out.push_str(&format!("# HELP aegis_avi_status_ok AVI snapshot health (1=fresh, 0=stale/unavailable)\n# TYPE aegis_avi_status_ok gauge\naegis_avi_status_ok {avi_ok}\n"));
+    out.push_str(&format!("# HELP aegis_avi_unique_cves Unique active CVEs affecting installed packages\n# TYPE aegis_avi_unique_cves gauge\naegis_avi_unique_cves {avi_unique}\n"));
+    out.push_str(&format!("# HELP aegis_avi_fix_available_cves Unique CVEs with Debian fixes available\n# TYPE aegis_avi_fix_available_cves gauge\naegis_avi_fix_available_cves {avi_fix}\n"));
+    out.push_str(&format!("# HELP aegis_avi_kernel_cves Unique kernel-related CVEs\n# TYPE aegis_avi_kernel_cves gauge\naegis_avi_kernel_cves {avi_kern}\n"));
+    out.push_str(&format!("# HELP aegis_avi_snapshot_age_seconds Age of AVI vulnerability snapshot in seconds\n# TYPE aegis_avi_snapshot_age_seconds gauge\naegis_avi_snapshot_age_seconds {avi_age}\n"));
+    let upd = crate::updater::Updater::default_system().status_json();
+    let upd_avail = if upd.get_str("state") == Some("AVAILABLE") { 1 } else { 0 };
+    out.push_str(&format!("# HELP aegis_agp_update_available Whether a signed AGP update is available\n# TYPE aegis_agp_update_available gauge\naegis_agp_update_available {upd_avail}\n"));
     out.push_str("# HELP aegis_telemetry_sample_age_seconds Age of current sample\n# TYPE aegis_telemetry_sample_age_seconds gauge\naegis_telemetry_sample_age_seconds 0\n");
     out
 }

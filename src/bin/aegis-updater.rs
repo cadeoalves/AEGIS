@@ -88,33 +88,54 @@ fn curl_download_with_progress(
     if let Some(parent) = out_file.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
+    u.clear_cancel();
+    let part_file = PathBuf::from(format!("{}.part", out_file.display()));
+    let meta_file = PathBuf::from(format!("{}.part.meta", out_file.display()));
+    let expected_meta = format!("{target_ver}|{url}|{total_bytes}");
+    let meta_matches = fs::read_to_string(&meta_file).map(|s| s.trim() == expected_meta).unwrap_or(false);
+    if !meta_matches {
+        let _ = fs::remove_file(&part_file);
+        let _ = fs::write(&meta_file, &expected_meta);
+    }
+
     let max_attempts = 3usize;
     let mut last_err = String::new();
     for attempt in 1..=max_attempts {
+        if u.is_cancel_requested() {
+            u.clear_cancel();
+            u.record_progress(2, "CANCELLED", target_ver, 0, total_bytes, false, "Download cancelled by administrator before installation");
+            return Err("cancelled by administrator".into());
+        }
         let mut cfg = format!(
-            "url = \"{}\"\nsilent\nshow-error\nfail-with-body\nlocation\nconnect-timeout = 15\nspeed-limit = 1024\nspeed-time = 25\nmax-time = 600\n",
+            "url = \"{}\"\nsilent\nshow-error\nfail-with-body\nlocation\nconnect-timeout = 15\nspeed-limit = 1024\nspeed-time = 20\nmax-time = 600\n",
             url.replace('"', "")
         );
         if !verify_tls {
             cfg.push_str("insecure\n");
         }
         let mut args = vec!["-K".to_string(), "-".to_string()];
-        // Only resume when retrying within the same verified manifest transaction
-        if attempt > 1 && out_file.exists() {
+        let existing_part = fs::metadata(&part_file).map(|m| m.len()).unwrap_or(0);
+        if existing_part > 0 && (total_bytes == 0 || existing_part < total_bytes) {
             args.push("-C".into());
             args.push("-".into());
-        } else if out_file.exists() {
-            let _ = fs::remove_file(out_file);
+            u.append_tx_log(
+                tx_id,
+                "INFO",
+                "DOWNLOADING",
+                &format!("Attempt {attempt}/{max_attempts}: resuming {} from byte {existing_part}", out_file.file_name().unwrap_or_default().to_string_lossy()),
+            );
+        } else {
+            let _ = fs::remove_file(&part_file);
+            u.append_tx_log(
+                tx_id,
+                "INFO",
+                "DOWNLOADING",
+                &format!("Attempt {attempt}/{max_attempts}: downloading {}", out_file.file_name().unwrap_or_default().to_string_lossy()),
+            );
         }
         args.push("-o".into());
-        args.push(out_file.to_string_lossy().into_owned());
+        args.push(part_file.to_string_lossy().into_owned());
 
-        u.append_tx_log(
-            tx_id,
-            "INFO",
-            "DOWNLOADING",
-            &format!("Attempt {attempt}/{max_attempts}: downloading {}", out_file.file_name().unwrap_or_default().to_string_lossy()),
-        );
         let mut child = Command::new("curl")
             .args(&args)
             .stdin(Stdio::piped())
@@ -125,7 +146,16 @@ fn curl_download_with_progress(
         if let Some(mut stdin) = child.stdin.take() {
             let _ = stdin.write_all(cfg.as_bytes());
         }
+        let mut last_bytes = existing_part;
+        let mut last_progress = std::time::Instant::now();
         loop {
+            if u.is_cancel_requested() {
+                let _ = child.kill();
+                let _ = child.wait();
+                u.clear_cancel();
+                u.record_progress(2, "CANCELLED", target_ver, last_bytes, total_bytes, false, "Download cancelled by administrator before installation");
+                return Err("cancelled by administrator".into());
+            }
             match child.try_wait() {
                 Ok(Some(status)) => {
                     let mut err_buf = String::new();
@@ -133,17 +163,32 @@ fn curl_download_with_progress(
                         use std::io::Read;
                         let _ = se.read_to_string(&mut err_buf);
                     }
-                    let dl_bytes = fs::metadata(out_file).map(|m| m.len()).unwrap_or(0);
-                    if status.success() {
+                    let dl_bytes = fs::metadata(&part_file).map(|m| m.len()).unwrap_or(0);
+                    if status.success() && dl_bytes > 0 {
+                        let _ = fs::rename(&part_file, out_file);
+                        let _ = fs::remove_file(&meta_file);
                         u.record_progress(2, "DOWNLOADING", target_ver, dl_bytes, total_bytes, true, &format!("Downloaded {dl_bytes} bytes"));
                         return Ok(());
+                    }
+                    if err_buf.contains("416") || err_buf.contains("range") {
+                        let _ = fs::remove_file(&part_file);
                     }
                     last_err = format!("AGP download failed ({url}): {}", err_buf.trim());
                     u.append_tx_log(tx_id, "WARNING", "DOWNLOADING", &last_err);
                     break;
                 }
                 Ok(None) => {
-                    let dl_bytes = fs::metadata(out_file).map(|m| m.len()).unwrap_or(0);
+                    let dl_bytes = fs::metadata(&part_file).map(|m| m.len()).unwrap_or(0);
+                    if dl_bytes > last_bytes {
+                        last_bytes = dl_bytes;
+                        last_progress = std::time::Instant::now();
+                    } else if last_progress.elapsed().as_secs() >= 25 {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        last_err = format!("Download stalled at {dl_bytes} bytes for 25s ({url})");
+                        u.append_tx_log(tx_id, "WARNING", "DOWNLOADING", &last_err);
+                        break;
+                    }
                     u.record_progress(2, "DOWNLOADING", target_ver, dl_bytes, total_bytes, true, &format!("Downloading... {dl_bytes}/{total_bytes} bytes"));
                     std::thread::sleep(std::time::Duration::from_millis(750));
                 }
@@ -157,18 +202,8 @@ fn curl_download_with_progress(
             std::thread::sleep(std::time::Duration::from_secs(attempt as u64 * 2));
         }
     }
+    u.record_progress(2, "FAILED", target_ver, fs::metadata(&part_file).map(|m| m.len()).unwrap_or(0), total_bytes, false, &last_err);
     Err(last_err)
-}
-
-fn probe_available_channels(base: &str, arch: &str, verify_tls: bool) -> Vec<Value> {
-    let mut found = Vec::new();
-    for ch in CHANNELS {
-        let url = format!("{base}/channels/{ch}/{arch}.json");
-        if curl_call(&url, None, None, verify_tls).is_ok() {
-            found.push(Value::String((*ch).into()));
-        }
-    }
-    found
 }
 
 fn agp_check(u: &Updater) -> Result<Value, String> {
@@ -249,10 +284,14 @@ fn agp_check(u: &Updater) -> Result<Value, String> {
         resp.payload
     };
 
-    let avail_ch = probe_available_channels(base, &u.arch, cfg.verify_tls);
+    // Checking the selected channel must not depend on other channels responding.
+    let avail_ch = vec![Value::String(cfg.channel.clone())];
     let avail = payload.get_bool("update_available").unwrap_or(false);
     if avail {
         let lv = payload.get_str("latest_version").unwrap_or("unknown").to_string();
+        if aegis::agp::SemVer::parse(&lv).is_none() || !lv.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+')) {
+            return Err("invalid release version".into());
+        }
         let tmp_m = u.state_dir.join("target_manifest.json");
         let tmp_s = u.state_dir.join("target_manifest.sig");
         let _ = fs::remove_file(&tmp_m);
@@ -276,6 +315,8 @@ fn agp_check(u: &Updater) -> Result<Value, String> {
             }
         }
         let manifest = ReleaseManifest::from_json_str(&fs::read_to_string(&tmp_m).map_err(|e| e.to_string())?)?;
+        if manifest.version != lv { return Err("manifest version does not match selected release".into()); }
+        manifest.validate_policy(&u.arch, &aegis::signing::load_revoked_keys(&u.trust_dir), None)?;
         let total_bytes: u64 = manifest.artifacts.iter().map(|a| a.size).sum();
         u.update_check_meta(|m| {
             m.insert("last_successful_check".into(), Value::Number(now as f64));
@@ -322,7 +363,10 @@ fn agp_download(u: &Updater) -> Result<PathBuf, String> {
         cfg.server_url.trim_end_matches('/').to_string()
     };
     let staged = u.state_dir.join("staged").join(latest);
-    let _ = fs::remove_dir_all(&staged);
+    let agp_part = staged.join(format!("AEGIS-{latest}-{}.agp.part", u.arch));
+    if !agp_part.exists() {
+        let _ = fs::remove_dir_all(&staged);
+    }
     if let Err(e) = fs::create_dir_all(staged.join("artifacts")) {
         u.finish_transaction(&tx_id, false, UpdateState::Failed, &e.to_string());
         return Err(e.to_string());
@@ -349,6 +393,18 @@ fn agp_download(u: &Updater) -> Result<PathBuf, String> {
             return Err(e);
         }
     };
+    let validated = (|| {
+        if cfg.require_signed_manifest {
+            aegis::signing::verify_file_ed25519(&u.trust_dir.join("root.pub"), &m_path, &s_path)?;
+        }
+        if manifest.version != latest { return Err("manifest version changed during download".into()); }
+        manifest.validate_policy(&u.arch, &aegis::signing::load_revoked_keys(&u.trust_dir), None)?;
+        Ok::<(), String>(())
+    })();
+    if let Err(e) = validated {
+        u.finish_transaction(&tx_id, false, UpdateState::Failed, &e);
+        return Err(e);
+    }
     let total_bytes: u64 = manifest.artifacts.iter().map(|a| a.size).sum();
     if cfg.provider == "github" {
         let gh_rel = format!("https://github.com/{}/releases/download/v{latest}", cfg.github_repo.trim_matches('/'));
@@ -400,9 +456,13 @@ fn agp_download(u: &Updater) -> Result<PathBuf, String> {
         }
     }
     u.record_state(UpdateState::Staging, latest, "artifacts staged; verifying");
-    let _ = u.verify_staged_dir(&staged)?;
-    let _ = fs::write(u.state_dir.join("latest_staged.txt"), format!("{}
-", staged.display()));
+    if let Err(e) = u.verify_staged_dir(&staged).and_then(|_| {
+        fs::write(u.state_dir.join("latest_staged.txt"), format!("{}\n", staged.display())).map_err(|e| e.to_string())
+    }) {
+        u.finish_transaction(&tx_id, false, UpdateState::Failed, &e);
+        return Err(e);
+    }
+    u.finish_transaction(&tx_id, true, UpdateState::Available, "Package downloaded and verified; ready to install");
     Ok(staged)
 }
 
@@ -411,6 +471,13 @@ fn main() {
     let u = Updater::default_system();
     let health_override = env::var("AEGIS_UPDATER_HEALTH_CMD").ok();
 
+    let lock = if matches!(args.get(1).map(String::as_str), Some("check" | "download" | "install" | "install-offline"))
+        || (args.get(1).map(String::as_str) == Some("channel") && args.get(2).map(String::as_str) == Some("set")) {
+        match u.acquire_lock() {
+            Ok(l) => Some(l),
+            Err(e) => { eprintln!("{e}"); process::exit(1); }
+        }
+    } else { None };
     let res: Result<String, String> = match args.get(1).map(String::as_str) {
         Some("check") => agp_check(&u).map(|v| v.to_json_string()),
         Some("version") => Ok(aegis::BUILD_VERSION.to_string()),
@@ -464,12 +531,11 @@ fn main() {
                 agp_download(&u)
             };
             staged_res.and_then(|s| {
-                let tx_id = u.read_json_obj(&u.progress_path())
-                    .get("tx_id")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_string)
-                    .unwrap_or_else(|| u.start_transaction("staged", 0));
-                match u.install_from_staged(&s, health_override.as_deref()) {
+                let target = fs::read_to_string(s.join("manifest.json")).ok()
+                    .and_then(|r| ReleaseManifest::from_json_str(&r).ok())
+                    .map(|m| m.version).unwrap_or_else(|| "staged".into());
+                let tx_id = u.start_transaction(&target, 0);
+                match u.install_from_staged_locked(&s, health_override.as_deref(), lock.as_ref().expect("install lock")) {
                     Ok(ver) => {
                         u.finish_transaction(&tx_id, true, UpdateState::Completed, &format!("Installed AEGIS {ver} successfully"));
                         Ok(obj(vec![
@@ -489,11 +555,12 @@ fn main() {
         Some("install-offline") => {
             let Some(bundle) = args.get(2) else {
                 eprintln!("usage: aegis-updater install-offline <AEGIS-x.y.z-amd64.agp>");
+                drop(lock);
                 process::exit(2);
             };
             let dest = u.state_dir.join("staged").join("offline");
             u.unpack_agp_bundle(Path::new(bundle), &dest)
-                .and_then(|_| u.install_from_staged(&dest, health_override.as_deref()))
+                .and_then(|_| u.install_from_staged_locked(&dest, health_override.as_deref(), lock.as_ref().expect("offline lock")))
                 .map(|ver| {
                     obj(vec![
                         ("ok", Value::Bool(true)),
@@ -584,6 +651,7 @@ fn main() {
         }
     };
 
+    drop(lock);
     match res {
         Ok(out) => println!("{out}"),
         Err(e) => {

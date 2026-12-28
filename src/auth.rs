@@ -380,12 +380,51 @@ impl AuthManager {
                 ])
             })
             .collect();
+        let preserved_owner = {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                fs::metadata(&self.users_path)
+                    .ok()
+                    .map(|m| (m.uid(), m.gid()))
+                    .or_else(|| {
+                        self.users_path
+                            .parent()
+                            .and_then(|p| fs::metadata(p).ok())
+                            .filter(|m| m.uid() != 0 || m.gid() != 0)
+                            .map(|m| (m.uid(), m.gid()))
+                    })
+                    .or_else(|| {
+                        fs::read_to_string("/etc/passwd").ok().and_then(|pw| {
+                            pw.lines().find_map(|l| {
+                                let cols: Vec<&str> = l.split(':').collect();
+                                if cols.len() >= 4 && cols[0] == "aegis" {
+                                    Some((cols[2].parse().ok()?, cols[3].parse().ok()?))
+                                } else {
+                                    None
+                                }
+                            })
+                        })
+                    })
+            }
+            #[cfg(not(unix))]
+            {
+                None::<(u32, u32)>
+            }
+        };
         atomic_write_file(
             &self.users_path,
             Value::Array(arr).to_json_string().as_bytes(),
             Some(0o600),
         )
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        if let Some((uid, gid)) = preserved_owner {
+            let _ = std::os::unix::fs::chown(&self.users_path, Some(uid), Some(gid));
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.users_path, fs::Permissions::from_mode(0o600));
+        }
+        Ok(())
     }
 
     fn validate_username(u: &str) -> Result<(), String> {

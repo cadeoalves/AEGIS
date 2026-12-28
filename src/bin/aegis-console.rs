@@ -70,15 +70,28 @@ fn main() {
                 let user = if u.is_empty() { "admin" } else { &u };
                 let pass = prompt("New password (min 10 chars): ");
                 let mut auth = AuthManager::load(&data_dir);
+                let audit = aegis::audit::AuditLog::new(data_dir.join("audit.log"), 10_000);
                 if auth.needs_setup() {
                     match auth.setup_initial_admin(user, &pass) {
-                        Ok(()) => println!("Initial admin '{user}' created."),
-                        Err(e) => eprintln!("Error: {e}"),
+                        Ok(()) => {
+                            audit.record("console", user, "administrator", "console_setup_admin", user, "ok", "initial admin created preserving ownership");
+                            println!("Initial admin '{user}' created.");
+                        }
+                        Err(e) => {
+                            audit.record("console", user, "administrator", "console_setup_admin", user, "err", &e);
+                            eprintln!("Error: {e}");
+                        }
                     }
                 } else {
                     match auth.reset_or_create_user(user, &pass, Role::Administrator) {
-                        Ok(()) => println!("Admin password updated for '{user}'."),
-                        Err(e) => eprintln!("Error: {e}"),
+                        Ok(()) => {
+                            audit.record("console", user, "administrator", "console_reset_admin", user, "ok", "admin credentials updated preserving ownership");
+                            println!("Admin password updated for '{user}'.");
+                        }
+                        Err(e) => {
+                            audit.record("console", user, "administrator", "console_reset_admin", user, "err", &e);
+                            eprintln!("Error: {e}");
+                        }
                     }
                 }
             }

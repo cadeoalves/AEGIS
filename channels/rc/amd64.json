@@ -1,14 +1,15 @@
 {
-  "version": "0.9.1-rc.8",
-  "latest_version": "0.9.1-rc.8",
+  "version": "0.9.2-rc.1",
+  "latest_version": "0.9.2-rc.1",
   "channel": "rc",
   "architecture": "amd64",
-  "published_at": 1798461126,
-  "expires_at": 1801053126,
-  "commit": "ca453b4",
+  "published_at": 1798468254,
+  "expires_at": 1801060254,
+  "commit": "7c8d4f0",
   "minimum_version": "0.6.0",
   "requires_reboot": false,
-  "manifest_url": "/releases/0.9.1-rc.8/manifest.json",
-  "signature_url": "/releases/0.9.1-rc.8/manifest.sig",
-  "release_notes": "AEGIS v0.9.1-rc.8 (Phase 22.2 Update Center, Debian Lifecycle & Operational Reliability): Fixes P0 AGP download/install hang (follows GitHub 302 redirects, live byte/speed/ETA tracking, dead-worker & stall reconciliation), adds 18-state update transaction engine with tx_id-isolated macOS dark-graphite Live Update Console, reorganizes System > Updates into the 12-tab Unified Update Center with typed Debian APT package/security/kernel/repository management, migrates VLAN/Bridge/Bond persistence to ifupdown (/etc/network/interfaces.d/), and adds installer error/retry console."
+  "manifest_url": "/releases/0.9.2-rc.1/manifest.json",
+  "signature_url": "/releases/0.9.2-rc.1/manifest.sig",
+  "download_url": "https://github.com/cadeoalves/AEGIS/releases/download/v0.9.2-rc.1/AEGIS-0.9.2-rc.1-amd64.agp",
+  "release_notes": "AEGIS v0.9.2-rc.1 (EXPERIMENTAL RELEASE \u2014 NOT CERTIFIED FOR PRODUCTION USE): Native Update Center stall/resume/cancel fixes, Debian/kernel management, AVI CVE correlation & remediation, durable network tx rollback, console ownership fix."
 }

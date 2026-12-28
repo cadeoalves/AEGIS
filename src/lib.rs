@@ -9,6 +9,7 @@ pub mod ai;
 pub mod api;
 pub mod asce;
 pub mod audit;
+pub mod avi;
 pub mod auth;
 pub mod backup;
 pub mod cloudflare;
@@ -59,7 +60,7 @@ pub mod vpn;
 
 pub const BUILD_VERSION: &str = match option_env!("AEGIS_BUILD_VERSION") {
     Some(v) => v,
-    None => "0.9.1-rc.2",
+    None => "0.9.2-rc.1",
 };
 pub const GIT_COMMIT: &str = match option_env!("AEGIS_GIT_COMMIT") {
     Some(v) => v,

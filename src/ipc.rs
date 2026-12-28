@@ -146,6 +146,9 @@ pub enum AptCtlAction {
     DownloadOnly,
     UpgradeMode,
     History,
+    Inventory,
+    Depends,
+    Changelog,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,6 +159,8 @@ pub enum KernelCtlAction {
     List,
     Install,
     Remove,
+    ScheduleReboot,
+    SetDefault,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,6 +168,7 @@ pub enum RepoCtlAction {
     List,
     Toggle,
     Add,
+    Test,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -280,6 +286,9 @@ pub fn parse_pkg_ipc_request(req: &Value) -> Result<PkgIpcRequest, (&'static str
                 "download_only" => AptCtlAction::DownloadOnly,
                 "upgrade_mode" => AptCtlAction::UpgradeMode,
                 "history" => AptCtlAction::History,
+                "inventory" => AptCtlAction::Inventory,
+                "depends" => AptCtlAction::Depends,
+                "changelog" => AptCtlAction::Changelog,
                 _ => return Err(("ERR_UNSUPPORTED_OP", format!("unsupported apt_ctl action '{act_s}'"))),
             };
             let pkg = req.get_str("package").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
@@ -296,7 +305,7 @@ pub fn parse_pkg_ipc_request(req: &Value) -> Result<PkgIpcRequest, (&'static str
                 }
             }
             match action {
-                AptCtlAction::Simulate | AptCtlAction::Install | AptCtlAction::Remove | AptCtlAction::Upgrade => {
+                AptCtlAction::Simulate | AptCtlAction::Install | AptCtlAction::Remove | AptCtlAction::Upgrade | AptCtlAction::Depends | AptCtlAction::Changelog => {
                     let p = pkg.as_deref().ok_or(("ERR_MISSING_PARAM", "missing required 'package' parameter".to_string()))?;
                     if !is_valid_deb_pkg_name(p) {
                         return Err(("ERR_INVALID_PACKAGE", format!("invalid Debian package name '{p}'")));
@@ -311,7 +320,7 @@ pub fn parse_pkg_ipc_request(req: &Value) -> Result<PkgIpcRequest, (&'static str
                         return Err(("ERR_INVALID_PACKAGE", format!("invalid Debian package name '{p}'")));
                     }
                 }
-                AptCtlAction::Search => {
+                AptCtlAction::Search | AptCtlAction::Inventory => {
                     let q = query.as_deref().ok_or(("ERR_MISSING_PARAM", "missing required 'query' parameter".to_string()))?;
                     if q.len() > 64 || !q.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'+' | b'.' | b'_')) {
                         return Err(("ERR_INVALID_REQUEST", "invalid package search query".to_string()));
@@ -341,10 +350,12 @@ pub fn parse_pkg_ipc_request(req: &Value) -> Result<PkgIpcRequest, (&'static str
                 "list" => KernelCtlAction::List,
                 "install" => KernelCtlAction::Install,
                 "remove" => KernelCtlAction::Remove,
+                "schedule_reboot" => KernelCtlAction::ScheduleReboot,
+                "set_default" => KernelCtlAction::SetDefault,
                 _ => return Err(("ERR_UNSUPPORTED_OP", format!("unsupported kernel_ctl action '{act_s}'"))),
             };
             let kv = req.get_str("kernel_version").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-            if matches!(action, KernelCtlAction::Install | KernelCtlAction::Remove) {
+            if matches!(action, KernelCtlAction::Install | KernelCtlAction::Remove | KernelCtlAction::SetDefault) {
                 let k = kv.as_deref().ok_or(("ERR_MISSING_PARAM", "missing required 'kernel_version' parameter".to_string()))?;
                 if !is_valid_deb_pkg_name(k) || !k.starts_with("linux-image-") {
                     return Err(("ERR_INVALID_PACKAGE", format!("invalid kernel package name '{k}'")));
@@ -362,6 +373,7 @@ pub fn parse_pkg_ipc_request(req: &Value) -> Result<PkgIpcRequest, (&'static str
                 "list" => RepoCtlAction::List,
                 "toggle" => RepoCtlAction::Toggle,
                 "add" => RepoCtlAction::Add,
+                "test" => RepoCtlAction::Test,
                 _ => return Err(("ERR_UNSUPPORTED_OP", format!("unsupported repo_ctl action '{act_s}'"))),
             };
             let file = req.get_str("file").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
@@ -370,7 +382,7 @@ pub fn parse_pkg_ipc_request(req: &Value) -> Result<PkgIpcRequest, (&'static str
             let suite = req.get_str("suite").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
             let components = req.get_str("components").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
             let signed_by = req.get_str("signed_by").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-            if action == RepoCtlAction::Toggle {
+            if matches!(action, RepoCtlAction::Toggle | RepoCtlAction::Test) {
                 let f = file.as_deref().ok_or(("ERR_MISSING_PARAM", "missing 'file' parameter".to_string()))?;
                 if f.contains("..") || !f.starts_with("/etc/apt/sources.list.d/") {
                     return Err(("ERR_INVALID_REQUEST", "repo file must be inside /etc/apt/sources.list.d/".to_string()));

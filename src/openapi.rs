@@ -41,6 +41,7 @@ pub fn openapi_spec() -> Value {
                 ("/api/v1/system/status", obj(vec![("get", ep("Live CPU, RAM, disk, uptime and service telemetry"))])),
                 ("/api/v1/system/diagnostics", obj(vec![("get", ep("Runtime health and tool checks"))])),
                 ("/api/v1/system/updates", obj(vec![("get", ep("AGP v1.0 Update Center status, history and disk space"))])),
+                ("/api/v1/avi/findings", obj(vec![("get", ep("Read-only local Debian advisory snapshot correlation"))])),
                 ("/api/v1/updates/status", obj(vec![("get", ep("AGP update agent status"))])),
                 ("/api/v1/updates/check", obj(vec![("post", ep("Trigger AGP_UPDATE_CHECK against configured server"))])),
                 ("/api/v1/updates/channel", obj(vec![("post", ep("Change active update channel (RBAC Admin)"))])),

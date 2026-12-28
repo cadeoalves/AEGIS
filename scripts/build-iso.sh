@@ -29,6 +29,8 @@ cp -f "$BIN_DIR/"* "$WORK/rootfs/usr/local/bin/"
 chmod 755 "$WORK/rootfs/usr/local/bin/aegis"* "$WORK/rootfs/usr/local/bin/aglc"
 cp -f /opt/projects/aegis/packaging/systemd/*.service "$WORK/rootfs/etc/systemd/system/"
 cp -f /opt/projects/aegis/packaging/systemd/*.timer "$WORK/rootfs/etc/systemd/system/" 2>/dev/null || true
+mkdir -p "$WORK/rootfs/etc/apt/sources.list.d"
+cp -f /opt/projects/aegis/packaging/apt/debian-security.sources "$WORK/rootfs/etc/apt/sources.list.d/debian-security.sources"
 echo "$VER" > "$WORK/rootfs/etc/aegis/version"
 cp -f "$PUB_KEY" "$WORK/rootfs/etc/aegis/trust/root.pub"
 chmod 644 "$WORK/rootfs/etc/aegis/trust/root.pub"

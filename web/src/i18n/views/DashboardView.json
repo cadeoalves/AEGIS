@@ -54,7 +54,10 @@
     "vw_dash.upd_security_badge": "Security Update",
     "vw_dash.upd_view_notes": "View Release Notes",
     "vw_dash.upd_install_now": "Update System",
-    "vw_dash.upd_meta_line": "Installed: v{installed} · Available: v{available} · Channel: {channel}"
+    "vw_dash.upd_meta_line": "Installed: v{installed} · Available: v{available} · Channel: {channel}",
+    "vw_dash.upd_kernel_pending": "Update pending",
+    "vw_dash.upd_kernel_ok": "Current",
+    "vw_dash.upd_last_verified": "Last verified"
   },
   "pt-BR": {
     "vw_dash.status_summary": "v{version} · {active} ativos / {inactive} opcionais",
@@ -111,7 +114,10 @@
     "vw_dash.upd_security_badge": "Atualização de Segurança",
     "vw_dash.upd_view_notes": "Ver Notas da Versão",
     "vw_dash.upd_install_now": "Atualizar Sistema",
-    "vw_dash.upd_meta_line": "Instalada: v{installed} · Disponível: v{available} · Canal: {channel}"
+    "vw_dash.upd_meta_line": "Instalada: v{installed} · Disponível: v{available} · Canal: {channel}",
+    "vw_dash.upd_kernel_pending": "Atualização pendente",
+    "vw_dash.upd_kernel_ok": "Atualizado",
+    "vw_dash.upd_last_verified": "Última verificação"
   },
   "pt-PT": {
     "vw_dash.status_summary": "v{version} · {active} ativos / {inactive} opcionais",
@@ -168,7 +174,10 @@
     "vw_dash.upd_security_badge": "Atualização de Segurança",
     "vw_dash.upd_view_notes": "Ver Notas da Versão",
     "vw_dash.upd_install_now": "Atualizar Sistema",
-    "vw_dash.upd_meta_line": "Instalada: v{installed} · Disponível: v{available} · Canal: {channel}"
+    "vw_dash.upd_meta_line": "Instalada: v{installed} · Disponível: v{available} · Canal: {channel}",
+    "vw_dash.upd_kernel_pending": "Atualização pendente",
+    "vw_dash.upd_kernel_ok": "Atualizado",
+    "vw_dash.upd_last_verified": "Última verificação"
   },
   "es-ES": {
     "vw_dash.status_summary": "v{version} · {active} activos / {inactive} opcionales",
@@ -225,7 +234,10 @@
     "vw_dash.upd_security_badge": "Actualización de Seguridad",
     "vw_dash.upd_view_notes": "Ver Notas de la Versión",
     "vw_dash.upd_install_now": "Actualizar Sistema",
-    "vw_dash.upd_meta_line": "Instalada: v{installed} · Disponible: v{available} · Canal: {channel}"
+    "vw_dash.upd_meta_line": "Instalada: v{installed} · Disponible: v{available} · Canal: {channel}",
+    "vw_dash.upd_kernel_pending": "Actualización pendiente",
+    "vw_dash.upd_kernel_ok": "Actualizado",
+    "vw_dash.upd_last_verified": "Última verificación"
   },
   "de-DE": {
     "vw_dash.status_summary": "v{version} · {active} aktiv / {inactive} optional",
@@ -282,7 +294,10 @@
     "vw_dash.upd_security_badge": "Sicherheitsupdate",
     "vw_dash.upd_view_notes": "Versionshinweise anzeigen",
     "vw_dash.upd_install_now": "System aktualisieren",
-    "vw_dash.upd_meta_line": "Installiert: v{installed} · Verfügbar: v{available} · Kanal: {channel}"
+    "vw_dash.upd_meta_line": "Installiert: v{installed} · Verfügbar: v{available} · Kanal: {channel}",
+    "vw_dash.upd_kernel_pending": "Update ausstehend",
+    "vw_dash.upd_kernel_ok": "Aktuell",
+    "vw_dash.upd_last_verified": "Zuletzt geprüft"
   },
   "fr-FR": {
     "vw_dash.status_summary": "v{version} · {active} actifs / {inactive} optionnels",
@@ -339,6 +354,9 @@
     "vw_dash.upd_security_badge": "Mise à jour de sécurité",
     "vw_dash.upd_view_notes": "Voir les notes de version",
     "vw_dash.upd_install_now": "Mettre à jour",
-    "vw_dash.upd_meta_line": "Installée : v{installed} · Disponible : v{available} · Canal : {channel}"
+    "vw_dash.upd_meta_line": "Installée : v{installed} · Disponible : v{available} · Canal : {channel}",
+    "vw_dash.upd_kernel_pending": "Mise à jour en attente",
+    "vw_dash.upd_kernel_ok": "À jour",
+    "vw_dash.upd_last_verified": "Dernière vérification"
   }
 }

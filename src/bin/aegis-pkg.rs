@@ -115,6 +115,10 @@ fn handle_update_ctl(
         UpdateCtlAction::SetChannel => {
             let ch = bundle_path.unwrap_or_default();
             let u = aegis::updater::Updater::default_system();
+            let _lock = match u.acquire_lock() {
+                Ok(l) => l,
+                Err(e) => return make_err_code("ERR_CONCURRENT_UPDATE", e.to_string()),
+            };
             let mut cfg = aegis::updater::UpdateConfig::load(&u.config_path);
             cfg.channel = ch.clone();
             match cfg.save(&u.config_path) {
@@ -145,6 +149,98 @@ fn check_apt_lock_free() -> Result<(), Value> {
     Ok(())
 }
 
+/// Query an exact dpkg status record; a retained config is not an installed package.
+fn parse_dpkg_record(raw: &str, package: &str) -> Result<Option<(String, String)>, String> {
+    let line = raw.trim_end_matches('\n');
+    let fields: Vec<&str> = line.split('\t').collect();
+    if fields.len() != 5 || fields[0].split(':').next() != Some(package.split(':').next().unwrap_or(package)) {
+        return Err("unexpected dpkg-query package record".into());
+    }
+    if fields[2] != "ok" {
+        return Err(format!("dpkg reports inconsistent state: {}", fields[2]));
+    }
+    match fields[1] {
+        "installed" if !fields[3].is_empty() && !fields[4].is_empty() => Ok(Some((fields[3].into(), fields[4].into()))),
+        "not-installed" | "config-files" => Ok(None),
+        _ => Err(format!("dpkg reports incomplete package state: {}", fields[1])),
+    }
+}
+
+const APT_PROTECTED_PKGS: &[&str] = &[
+    "aegis", "systemd", "udev", "grub-pc", "grub-efi-amd64", "grub-common",
+    "nftables", "ifupdown", "iproute2", "apt", "dpkg", "openssh-server",
+    "openssl", "libc6", "base-files", "init", "ca-certificates",
+];
+
+fn is_protected_package(pkg: &str) -> bool {
+    let base = pkg.split(':').next().unwrap_or(pkg).trim();
+    APT_PROTECTED_PKGS.contains(&base) || base.starts_with("linux-image-")
+}
+
+fn estimate_service_impacts(apt_output: &str) -> Vec<Value> {
+    let service_map = [
+        ("nginx", "nginx.service"),
+        ("unbound", "unbound.service"),
+        ("dnsmasq", "dnsmasq.service"),
+        ("suricata", "suricata.service"),
+        ("wireguard", "wg-quick@wg0.service"),
+        ("frr", "frr.service"),
+        ("openssh", "ssh.service"),
+        ("nftables", "nftables.service"),
+        ("openssl", "aegis-web.service"),
+        ("aegis", "aegis-web.service"),
+    ];
+    let lower = apt_output.to_lowercase();
+    let mut impacts = Vec::new();
+    for (needle, svc) in service_map {
+        if lower.contains(needle) && !impacts.iter().any(|v: &Value| v.as_str() == Some(svc)) {
+            impacts.push(Value::String(svc.into()));
+        }
+    }
+    impacts
+}
+
+fn dpkg_installed_record(package: &str) -> Result<Option<(String, String)>, String> {
+    let out = Command::new("dpkg-query")
+        .env("LC_ALL", "C")
+        .args(["-W", "-f=${binary:Package}\t${db:Status-Status}\t${db:Status-Eflag}\t${Version}\t${Architecture}\n", package])
+        .output().map_err(|e| format!("dpkg-query failed: {e}"))?;
+    if out.status.success() {
+        return parse_dpkg_record(&String::from_utf8_lossy(&out.stdout), package);
+    }
+    if out.status.code() == Some(1) && out.stdout.is_empty()
+        && String::from_utf8_lossy(&out.stderr).contains("no packages found matching") {
+        return Ok(None);
+    }
+    Err(format!("dpkg-query failed for {package}: {}", String::from_utf8_lossy(&out.stderr).trim()))
+}
+
+#[cfg(test)]
+mod package_verification_tests {
+    use super::*;
+    #[test]
+    fn exact_installed_state() {
+        assert_eq!(parse_dpkg_record("mtr-tiny\tinstalled\tok\t1:0.95-1\tamd64\n", "mtr-tiny").unwrap(),
+            Some(("1:0.95-1".into(), "amd64".into())));
+        assert_eq!(parse_dpkg_record("mtr-tiny\tconfig-files\tok\t0.95\tamd64\n", "mtr-tiny").unwrap(), None);
+        assert!(parse_dpkg_record("mtr-tiny\thalf-installed\tok\t0.95\tamd64", "mtr-tiny").is_err());
+        assert!(parse_dpkg_record("mtr-tiny\tinstalled\treinstreq\t0.95\tamd64", "mtr-tiny").is_err());
+        assert!(parse_dpkg_record("other\tinstalled\tok\t1\tamd64", "mtr-tiny").is_err());
+        assert!(parse_dpkg_record("mtr-tiny\tinstalled\tok\t\tamd64", "mtr-tiny").is_err());
+    }
+
+    #[test]
+    fn protects_essential_packages_and_maps_service_impacts() {
+        assert!(is_protected_package("aegis"));
+        assert!(is_protected_package("nftables"));
+        assert!(is_protected_package("linux-image-6.12.0-amd64"));
+        assert!(!is_protected_package("mtr-tiny"));
+        let imp = estimate_service_impacts("Inst nginx-common [1.26] (1.26.1)\nInst unbound (1.22)");
+        assert!(imp.iter().any(|v| v.as_str() == Some("nginx.service")));
+        assert!(imp.iter().any(|v| v.as_str() == Some("unbound.service")));
+    }
+}
+
 fn handle_apt_ctl(
     action: AptCtlAction,
     package: Option<String>,
@@ -154,27 +250,78 @@ fn handle_apt_ctl(
     cid: &str,
     audit: &Arc<Mutex<AuditLog>>,
 ) -> Value {
+    if action == AptCtlAction::Inventory {
+        let q = query.unwrap_or_default().to_lowercase();
+        let out = Command::new("dpkg-query")
+            .env("LC_ALL", "C")
+            .args(["-W", "-f=${binary:Package}\\t${Version}\\t${Architecture}\\t${db:Status-Status}\\n"])
+            .output();
+        return match out {
+            Ok(o) if o.status.success() => {
+                let mut rows = Vec::new();
+                for line in String::from_utf8_lossy(&o.stdout).lines() {
+                    let cols: Vec<&str> = line.split('\t').collect();
+                    if cols.len() >= 4 && cols[3] == "installed" {
+                        if !q.is_empty() && !cols[0].to_lowercase().contains(&q) {
+                            continue;
+                        }
+                        rows.push(obj(vec![
+                            ("package", Value::String(cols[0].into())),
+                            ("version", Value::String(cols[1].into())),
+                            ("architecture", Value::String(cols[2].into())),
+                            ("protected", Value::Bool(is_protected_package(cols[0]))),
+                        ]));
+                        if rows.len() >= 250 { break; }
+                    }
+                }
+                make_ok(obj(vec![("packages", Value::Array(rows))]))
+            }
+            Ok(o) => make_err_code("ERR_UPDATE_FAILED", String::from_utf8_lossy(&o.stderr).trim()),
+            Err(e) => make_err_code("ERR_UPDATE_FAILED", format!("dpkg-query failed: {e}")),
+        };
+    }
+
+    if action == AptCtlAction::Depends {
+        let pkg = package.unwrap_or_default();
+        let deps_out = Command::new("apt-cache").args(["depends", "--", &pkg]).output();
+        let rdeps_out = Command::new("apt-cache").args(["rdepends", "--", &pkg]).output();
+        let deps = deps_out.ok().map(|o| String::from_utf8_lossy(&o.stdout).lines().take(60).map(|l| Value::String(l.trim().into())).collect()).unwrap_or_default();
+        let rdeps = rdeps_out.ok().map(|o| String::from_utf8_lossy(&o.stdout).lines().take(60).map(|l| Value::String(l.trim().into())).collect()).unwrap_or_default();
+        return make_ok(obj(vec![
+            ("package", Value::String(pkg)),
+            ("depends", Value::Array(deps)),
+            ("reverse_depends", Value::Array(rdeps)),
+        ]));
+    }
+
+    if action == AptCtlAction::Changelog {
+        let pkg = package.unwrap_or_default();
+        let out = Command::new("apt-get").args(["changelog", "--", &pkg]).output();
+        let text = match out {
+            Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).chars().take(8192).collect(),
+            _ => {
+                let gz = format!("/usr/share/doc/{pkg}/changelog.Debian.gz");
+                Command::new("zcat").arg(&gz).output().ok()
+                    .map(|o| String::from_utf8_lossy(&o.stdout).chars().take(8192).collect())
+                    .unwrap_or_else(|| "Changelog unavailable offline for this package".into())
+            }
+        };
+        return make_ok(obj(vec![("package", Value::String(pkg)), ("changelog", Value::String(text))]));
+    }
+
     if action == AptCtlAction::List {
         let mut rows = Vec::new();
         for p in APT_ALLOW_PKGS {
-            let q = Command::new("dpkg-query")
-                .args(["-W", "-f=${Status}|${Version}", p])
-                .output();
-            let (installed, ver) = match q {
-                Ok(o) if o.status.success() => {
-                    let txt = String::from_utf8_lossy(&o.stdout);
-                    let mut parts = txt.splitn(2, '|');
-                    (
-                        parts.next().unwrap_or("").contains("installed"),
-                        parts.next().unwrap_or("").trim().to_string(),
-                    )
-                }
-                _ => (false, String::new()),
+            let (installed, ver, arch) = match dpkg_installed_record(p) {
+                Ok(Some((v, a))) => (true, v, a),
+                Ok(None) => (false, String::new(), String::new()),
+                Err(e) => return make_err_code("ERR_UPDATE_FAILED", e),
             };
             rows.push(obj(vec![
                 ("package", Value::String((*p).into())),
                 ("installed", Value::Bool(installed)),
                 ("version", Value::String(ver)),
+                ("architecture", Value::String(arch)),
             ]));
         }
         return make_ok(obj(vec![("packages", Value::Array(rows))]));
@@ -212,7 +359,12 @@ fn handle_apt_ctl(
             .args(["list", "--upgradable"])
             .output();
         let mut items = Vec::new();
-        if let Ok(o) = out {
+        let o = match out {
+            Ok(o) if o.status.success() => o,
+            Ok(o) => return make_err_code("ERR_UPDATE_FAILED", format!("apt list failed: {}", String::from_utf8_lossy(&o.stderr).trim())),
+            Err(e) => return make_err_code("ERR_UPDATE_FAILED", format!("apt unavailable: {e}")),
+        };
+        {
             let txt = String::from_utf8_lossy(&o.stdout);
             for line in txt.lines() {
                 if line.starts_with("Listing") || !line.contains("[upgradable from:") {
@@ -303,6 +455,9 @@ fn handle_apt_ctl(
         }
         args.push("-y".into());
         if m == "security" {
+            if !Path::new("/etc/apt/sources.list.d/debian-security.sources").exists() {
+                return make_err_code("ERR_UPDATE_FAILED", "Dedicated Debian security source not configured; refusing unrestricted upgrade".to_string());
+            }
             if Path::new("/etc/apt/sources.list.d/debian-security.sources").exists() {
                 args.push("-o".into());
                 args.push("Dir::Etc::sourcelist=/etc/apt/sources.list.d/debian-security.sources".into());
@@ -326,11 +481,14 @@ fn handle_apt_ctl(
                         a.record(cid, "aegis-web", "pkg-ipc", "apt_upgrade_mode", &m, "ok", "executed");
                     }
                 }
+                let txt = String::from_utf8_lossy(&o.stdout).to_string();
+                let impacts = estimate_service_impacts(&txt);
                 make_ok(obj(vec![
                     ("mode", Value::String(m)),
                     ("simulated", Value::Bool(action == AptCtlAction::SimulateMode)),
                     ("download_only", Value::Bool(action == AptCtlAction::DownloadOnly)),
-                    ("output", Value::String(String::from_utf8_lossy(&o.stdout).chars().take(8192).collect())),
+                    ("service_impacts", Value::Array(impacts)),
+                    ("output", Value::String(txt.chars().take(8192).collect())),
                 ]))
             }
             Ok(o) => make_err_code("ERR_UPDATE_FAILED", format!("apt-get {m} failed: {}", String::from_utf8_lossy(&o.stderr).trim())),
@@ -369,6 +527,12 @@ fn handle_apt_ctl(
             }
         }
         AptCtlAction::Install | AptCtlAction::Remove | AptCtlAction::Upgrade => {
+            if action == AptCtlAction::Remove && is_protected_package(&pkg) {
+                return make_err_code(
+                    "ERR_RECOVERY_PROTECTED",
+                    format!("Refusing removal of essential firewall/system package '{pkg}'"),
+                );
+            }
             let act_str = match action {
                 AptCtlAction::Remove => "remove",
                 AptCtlAction::Upgrade => "upgrade",
@@ -384,13 +548,12 @@ fn handle_apt_ctl(
                 .output()
             {
                 Ok(o) if o.status.success() => {
-                    let ver = Command::new("dpkg-query")
-                        .args(["-W", "-f=${Version}", &pkg])
-                        .output()
-                        .ok()
-                        .filter(|v| v.status.success())
-                        .map(|v| String::from_utf8_lossy(&v.stdout).trim().to_string())
-                        .unwrap_or_default();
+                    let (ver, arch, installed) = match dpkg_installed_record(&pkg) {
+                        Ok(Some((v, a))) if action != AptCtlAction::Remove => (v, a, true),
+                        Ok(None) if action == AptCtlAction::Remove => (String::new(), String::new(), false),
+                        Ok(_) => return make_err_code("ERR_UPDATE_FAILED", format!("APT exited successfully but dpkg did not confirm {act_str} for {pkg}")),
+                        Err(e) => return make_err_code("ERR_UPDATE_FAILED", e),
+                    };
                     if let Ok(a) = audit.lock() {
                         a.record(cid, "aegis-web", "pkg-ipc", "apt_ctl", &pkg, "ok", act_str);
                     }
@@ -399,6 +562,8 @@ fn handle_apt_ctl(
                         ("action", Value::String(act_str.into())),
                         ("ok", Value::Bool(true)),
                         ("version", Value::String(ver)),
+                        ("architecture", Value::String(arch)),
+                        ("installed", Value::Bool(installed)),
                         ("output", Value::String(String::from_utf8_lossy(&o.stdout).chars().take(4096).collect())),
                     ]))
                 }
@@ -418,7 +583,10 @@ fn handle_apt_ctl(
         | AptCtlAction::SimulateMode
         | AptCtlAction::DownloadOnly
         | AptCtlAction::UpgradeMode
-        | AptCtlAction::History => unreachable!(),
+        | AptCtlAction::History
+        | AptCtlAction::Inventory
+        | AptCtlAction::Depends
+        | AptCtlAction::Changelog => unreachable!(),
     }
 }
 
@@ -434,7 +602,7 @@ fn handle_kernel_ctl(
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_else(|| "unknown".into());
-    let target = kernel_version.unwrap_or_else(|| running.clone());
+    let target = kernel_version.clone().unwrap_or_else(|| running.clone());
     match action {
         KernelCtlAction::Info => make_ok(obj(vec![
             ("running_kernel", Value::String(running)),
@@ -528,15 +696,54 @@ fn handle_kernel_ctl(
             let initrd = Path::new("/boot").join(format!("initrd.img-{target}")).exists();
             let vmlinuz = Path::new("/boot").join(format!("vmlinuz-{target}")).exists();
             let grub = Path::new("/boot/grub/grub.cfg").exists();
+            let mod_ok = Path::new("/lib/modules").join(&target).exists();
+            let has_mod = |name: &str| {
+                Path::new("/sys/module").join(name).exists()
+                    || Command::new("modinfo").args(["-k", &target, name]).output().map(|o| o.status.success()).unwrap_or(false)
+            };
+            let ebpf_ok = Path::new("/sys/fs/bpf").exists();
             if let Ok(a) = audit.lock() {
                 a.record(cid, "aegis-web", "pkg-ipc", "kernel_verify_boot", &target, "ok", "checked");
             }
             make_ok(obj(vec![
-                ("kernel_version", Value::String(target)),
+                ("kernel_version", Value::String(target.clone())),
                 ("initramfs_present", Value::Bool(initrd)),
                 ("vmlinuz_present", Value::Bool(vmlinuz)),
                 ("grub_present", Value::Bool(grub)),
+                ("modules_present", Value::Bool(mod_ok)),
+                ("nftables_compat", Value::Bool(has_mod("nf_tables"))),
+                ("wireguard_compat", Value::Bool(has_mod("wireguard"))),
+                ("suricata_nfqueue_compat", Value::Bool(has_mod("nfnetlink_queue"))),
+                ("vlan_8021q_compat", Value::Bool(has_mod("8021q"))),
+                ("bonding_compat", Value::Bool(has_mod("bonding"))),
+                ("bridge_compat", Value::Bool(has_mod("bridge"))),
+                ("ebpf_xdp_supported", Value::Bool(ebpf_ok)),
             ]))
+        }
+        KernelCtlAction::ScheduleReboot => {
+            let mins = kernel_version.as_deref().and_then(|s| s.parse::<u64>().ok()).unwrap_or(1).clamp(1, 1440);
+            match Command::new("systemd-run").args([&format!("--on-active={}m", mins), "systemctl", "reboot"]).output() {
+                Ok(o) if o.status.success() => {
+                    if let Ok(a) = audit.lock() {
+                        a.record(cid, "aegis-web", "pkg-ipc", "kernel_schedule_reboot", &format!("+{mins}m"), "ok", "scheduled");
+                    }
+                    make_ok(obj(vec![("scheduled", Value::Bool(true)), ("minutes", Value::Number(mins as f64))]))
+                }
+                Ok(o) => make_err_code("ERR_UPDATE_FAILED", String::from_utf8_lossy(&o.stderr).trim()),
+                Err(e) => make_err_code("ERR_UPDATE_FAILED", format!("systemd-run failed: {e}")),
+            }
+        }
+        KernelCtlAction::SetDefault => {
+            match Command::new("grub-set-default").arg(&target).output() {
+                Ok(o) if o.status.success() => {
+                    if let Ok(a) = audit.lock() {
+                        a.record(cid, "aegis-web", "pkg-ipc", "kernel_set_default", &target, "ok", "grub default updated");
+                    }
+                    make_ok(obj(vec![("default_entry", Value::String(target)), ("updated", Value::Bool(true))]))
+                }
+                Ok(o) => make_err_code("ERR_UPDATE_FAILED", String::from_utf8_lossy(&o.stderr).trim()),
+                Err(e) => make_err_code("ERR_UPDATE_FAILED", format!("grub-set-default failed: {e}")),
+            }
         }
         KernelCtlAction::ProtectRecovery => {
             let count = fs::read_dir("/boot")
@@ -666,8 +873,37 @@ fn handle_repo_ctl(
             }
             make_ok(obj(vec![("file", Value::String(f)), ("enabled", Value::Bool(en))]))
         }
+        RepoCtlAction::Test => {
+            let f = file.unwrap_or_default();
+            let p = Path::new(&f);
+            if !p.exists() {
+                return make_err_code("ERR_NOT_FOUND", "Repository file not found");
+            }
+            match Command::new("apt-get").args([
+                "update",
+                "-o", &format!("Dir::Etc::sourcelist={f}"),
+                "-o", "Dir::Etc::sourceparts=-",
+            ]).output() {
+                Ok(o) if o.status.success() => {
+                    if let Ok(a) = audit.lock() {
+                        a.record(cid, "aegis-web", "pkg-ipc", "repo_test", &f, "ok", "verified");
+                    }
+                    make_ok(obj(vec![
+                        ("file", Value::String(f)),
+                        ("reachable", Value::Bool(true)),
+                        ("signature_valid", Value::Bool(true)),
+                        ("output", Value::String(String::from_utf8_lossy(&o.stdout).chars().take(2048).collect())),
+                    ]))
+                }
+                Ok(o) => make_err_code("ERR_UPDATE_FAILED", format!("Repository verification failed: {}", String::from_utf8_lossy(&o.stderr).trim())),
+                Err(e) => make_err_code("ERR_UPDATE_FAILED", format!("apt-get spawn failed: {e}")),
+            }
+        }
         RepoCtlAction::Add => {
             let u = uri.unwrap_or_default();
+            if u.contains("trusted=yes") {
+                return make_err_code("ERR_INVALID_REQUEST", "Unsigned repositories (trusted=yes) are prohibited");
+            }
             let s = suite.unwrap_or_default();
             let comp = components.unwrap_or_else(|| "main".into());
             let sig = signed_by.unwrap_or_default();

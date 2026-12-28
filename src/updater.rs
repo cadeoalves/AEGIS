@@ -276,22 +276,81 @@ impl Updater {
             .unwrap_or_else(|| "0.1.0".into())
     }
 
+    pub fn lock_pid_is_stale(&self, lock_path: &Path) -> bool {
+        let Ok(raw) = fs::read_to_string(lock_path) else {
+            return false;
+        };
+        let pid = raw.split_whitespace()
+            .find_map(|tok| tok.strip_prefix("pid="))
+            .and_then(|v| v.parse::<u64>().ok());
+        let ts = raw.split_whitespace()
+            .find_map(|tok| tok.strip_prefix("ts="))
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0);
+        let now = now_epoch();
+        if now.saturating_sub(ts) < 15 {
+            return false;
+        }
+        if let Some(pid) = pid {
+            cfg!(target_os = "linux") && !PathBuf::from(format!("/proc/{pid}")).exists()
+        } else {
+            false
+        }
+    }
+
     pub fn acquire_lock(&self) -> io::Result<UpdateLock> {
         fs::create_dir_all(&self.state_dir)?;
         let path = self.state_dir.join("updater.lock");
-        let mut f = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .map_err(|e| {
-                if e.kind() == io::ErrorKind::AlreadyExists {
-                    io::Error::new(io::ErrorKind::WouldBlock, "another update is already running")
-                } else {
-                    e
+        for attempt in 0..2 {
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut f) => {
+                    writeln!(f, "pid={} ts={}", std::process::id(), now_epoch())?;
+                    return Ok(UpdateLock { path });
                 }
-            })?;
-        writeln!(f, "pid={} ts={}", std::process::id(), now_epoch())?;
-        Ok(UpdateLock { path })
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    if attempt == 0 && self.lock_pid_is_stale(&path) {
+                        let _ = fs::remove_file(&path);
+                        continue;
+                    }
+                    return Err(io::Error::new(
+                        io::ErrorKind::WouldBlock,
+                        "another update is already running",
+                    ));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Err(io::Error::new(io::ErrorKind::WouldBlock, "another update is already running"))
+    }
+
+    pub fn cancel_flag_path(&self) -> PathBuf {
+        self.state_dir.join("cancel.flag")
+    }
+
+    pub fn request_cancel(&self) -> Result<(), String> {
+        let prog = self.read_json_obj(&self.progress_path());
+        if prog.get("active").and_then(|v| v.as_bool()) != Some(true) {
+            return Err("No active update transaction to cancel".into());
+        }
+        let stage_idx = prog.get("stage_index").and_then(|v| v.as_f64()).unwrap_or(0.0) as u64;
+        let phase = prog.get("phase").and_then(|v| v.as_str()).unwrap_or("");
+        if stage_idx >= 5 || matches!(phase, "backing_up" | "installing_components" | "migrating_config" | "restarting_services" | "health_check") {
+            return Err("Cannot cancel after installation has begun".into());
+        }
+        let _ = fs::create_dir_all(&self.state_dir);
+        atomic_write_file(&self.cancel_flag_path(), format!("ts={}", now_epoch()).as_bytes(), Some(0o644))
+            .map_err(|e| e.to_string())?;
+        let tx_id = prog.get("tx_id").and_then(|v| v.as_str()).unwrap_or("tx-unknown");
+        self.append_tx_log(tx_id, "WARNING", "CANCELLING", "Administrator requested pre-install cancellation");
+        Ok(())
+    }
+
+    pub fn is_cancel_requested(&self) -> bool {
+        self.cancel_flag_path().exists()
+    }
+
+    pub fn clear_cancel(&self) {
+        let _ = fs::remove_file(self.cancel_flag_path());
     }
 
     pub fn record_state(&self, state: UpdateState, version: &str, detail: &str) {
@@ -326,9 +385,14 @@ impl Updater {
     }
 
     pub fn sanitize_log_message(msg: &str) -> String {
-        let mut out = msg.to_string();
-        for prefix in ["github_pat_", "ghp_", "sk-", "Bearer ", "Authorization:"] {
-            if let Some(idx) = out.find(prefix) {
+        let mut out = msg.lines().map(|line| {
+            let lower = line.to_ascii_lowercase();
+            if lower.contains("authorization:") || lower.contains("bearer ") {
+                "[REDACTED AUTHORIZATION]"
+            } else { line }
+        }).collect::<Vec<_>>().join("\n");
+        for prefix in ["github_pat_", "ghp_", "sk-", "mcp_"] {
+            while let Some(idx) = out.find(prefix) {
                 let tail_end = out[idx..]
                     .find(|c: char| c.is_whitespace() || c == '"' || c == '\'')
                     .map(|off| idx + off)
@@ -342,7 +406,8 @@ impl Updater {
     pub fn start_transaction(&self, target_version: &str, total_bytes: u64) -> String {
         let _ = fs::create_dir_all(self.tx_logs_dir());
         let now = now_epoch();
-        let tx_id = format!("tx-{now}-{}", std::process::id());
+        let nonce = crate::auth::csprng_hex(8).unwrap_or_else(|_| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos().to_string());
+        let tx_id = format!("tx-{now}-{}-{nonce}", std::process::id());
         let mut m = std::collections::BTreeMap::new();
         m.insert("active".into(), Value::Bool(true));
         m.insert("task_id".into(), Value::String(tx_id.clone()));
@@ -364,6 +429,8 @@ impl Updater {
         m.insert("started_at".into(), Value::Number(now as f64));
         m.insert("updated_at".into(), Value::Number(now as f64));
         m.insert("last_activity_at".into(), Value::Number(now as f64));
+        m.insert("last_byte_activity_at".into(), Value::Number(now as f64));
+        m.insert("stall_seconds".into(), Value::Number(0.0));
         m.insert("completed_at".into(), Value::Null);
         m.insert("error_details".into(), Value::Null);
         m.insert("logs".into(), Value::Array(vec![]));
@@ -462,7 +529,7 @@ impl Updater {
             &clean,
         );
         self.record_state(state, &target_v, &clean);
-        let _ = fs::remove_file(self.state_dir.join("updater.lock"));
+
     }
 
     pub fn reconcile_stale_progress(&self) {
@@ -472,22 +539,21 @@ impl Updater {
             return;
         }
         let now = now_epoch();
-        let last = m
-            .get("last_activity_at")
-            .or_else(|| m.get("updated_at"))
-            .and_then(|v| v.as_f64())
-            .map(|x| x as u64)
-            .unwrap_or(0);
-        let pid_dead = m
-            .get("worker_pid")
-            .and_then(|v| v.as_f64())
+        let worker_pid = m.get("worker_pid").and_then(|v| v.as_f64()).map(|p| p as u64);
+        let pid_dead = worker_pid
             .map(|p| {
-                let p_dir = PathBuf::from(format!("/proc/{}", p as u64));
+                let p_dir = PathBuf::from(format!("/proc/{p}"));
                 cfg!(target_os = "linux") && !p_dir.exists()
             })
             .unwrap_or(false);
-        let stalled = now.saturating_sub(last) > 180;
-        if pid_dead || stalled {
+        let last_act = m
+            .get("last_byte_activity_at")
+            .or_else(|| m.get("last_activity_at"))
+            .and_then(|v| v.as_f64())
+            .map(|x| x as u64)
+            .unwrap_or(now);
+        let stalled_long = now.saturating_sub(last_act) > 300;
+        if pid_dead || stalled_long {
             let tx_id = m
                 .get("tx_id")
                 .or_else(|| m.get("task_id"))
@@ -495,9 +561,9 @@ impl Updater {
                 .unwrap_or("tx-unknown")
                 .to_string();
             let reason = if pid_dead {
-                "Update worker process exited unexpectedly; transaction marked FAILED"
+                "Update worker exited unexpectedly; stale worker reconciled"
             } else {
-                "Update transaction stalled with no activity for >180s; marked FAILED"
+                "Update worker stalled without progress for over 300 seconds"
             };
             m.insert("active".into(), Value::Bool(false));
             m.insert("worker_status".into(), Value::String("stalled_or_dead".into()));
@@ -506,9 +572,14 @@ impl Updater {
             m.insert("completed_at".into(), Value::Number(now as f64));
             m.insert("error_details".into(), Value::String(reason.into()));
             let _ = atomic_write_file(&prog_path, Value::Object(m).to_json_string().as_bytes(), Some(0o644));
+            if pid_dead {
+                let lp = self.state_dir.join("updater.lock");
+                if self.lock_pid_is_stale(&lp) {
+                    let _ = fs::remove_file(&lp);
+                }
+            }
             self.append_tx_log(&tx_id, "ERROR", "FAILED", reason);
             self.record_state(UpdateState::Failed, "", reason);
-            let _ = fs::remove_file(self.state_dir.join("updater.lock"));
         }
     }
 
@@ -558,6 +629,16 @@ impl Updater {
         } else {
             m.get("started_at").and_then(|v| v.as_f64()).map(|x| x as u64).unwrap_or(now)
         };
+        let prev_bytes = m.get("bytes_downloaded").and_then(|v| v.as_f64()).unwrap_or(0.0) as u64;
+        let prev_stage = m.get("stage_index").and_then(|v| v.as_f64()).unwrap_or(0.0) as u64;
+        let prev_updated = m.get("updated_at").and_then(|v| v.as_f64()).map(|x| x as u64).unwrap_or(now);
+        let prev_byte_act = m.get("last_byte_activity_at").and_then(|v| v.as_f64()).map(|x| x as u64).unwrap_or(now);
+        let last_byte_activity_at = if bytes_downloaded > prev_bytes || stage_index != prev_stage || stage_index <= 1 || !active {
+            now
+        } else {
+            prev_byte_act
+        };
+        let stall_seconds = now.saturating_sub(last_byte_activity_at);
         let elapsed = now.saturating_sub(started_at);
         let pct = if stage_key == "completing_installation" && !active {
             100
@@ -566,7 +647,10 @@ impl Updater {
         } else {
             ((stage_index.min(11) * 100) / 11).min(99)
         };
-        let speed_bps = if elapsed > 0 && bytes_downloaded > 0 {
+        let dt = now.saturating_sub(prev_updated);
+        let speed_bps = if bytes_downloaded > prev_bytes && dt > 0 {
+            (bytes_downloaded - prev_bytes) / dt
+        } else if elapsed > 0 && bytes_downloaded > 0 && stall_seconds < 10 {
             bytes_downloaded / elapsed
         } else {
             0
@@ -823,6 +907,7 @@ impl Updater {
             ("config", cfg.to_json()),
             ("last_state", st),
             ("check_meta", meta),
+            ("lock_present", Value::Bool(self.state_dir.join("updater.lock").exists())),
             ("progress", prog),
             ("tx_logs", Value::Array(self.read_tx_logs(None, 200))),
             ("available_channels", avail_channels),
@@ -943,7 +1028,16 @@ impl Updater {
         staged: &Path,
         health_cmd: Option<&str>,
     ) -> Result<String, String> {
-        let _lock = self.acquire_lock().map_err(|e| e.to_string())?;
+        let lock = self.acquire_lock().map_err(|e| e.to_string())?;
+        self.install_from_staged_locked(staged, health_cmd, &lock)
+    }
+
+    pub fn install_from_staged_locked(
+        &self, staged: &Path, health_cmd: Option<&str>, lock: &UpdateLock,
+    ) -> Result<String, String> {
+        if lock.path != self.state_dir.join("updater.lock") {
+            return Err("invalid update lock".into());
+        }
         let prev_ver = self.installed_version();
 
         self.record_progress(1, "checking_compatibility", &prev_ver, 0, 0, true, "Checking compatibility and staging metadata");
@@ -1146,6 +1240,15 @@ mod tests {
     }
 
     #[test]
+    fn redacts_authorization_and_repeated_tokens() {
+        let msg = "Authorization: Bearer example-secret\nghp_test ghp_second";
+        let result = Updater::sanitize_log_message(msg);
+        assert!(!result.contains("example-secret"));
+        assert!(!result.contains("ghp_"));
+        assert!(result.contains("[REDACTED]"));
+    }
+
+    #[test]
     fn prevents_concurrent_updates() {
         let dir = std::env::temp_dir().join(format!("aegis-upd-lock-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -1153,8 +1256,38 @@ mod tests {
         u.state_dir = dir.clone();
         let _g1 = u.acquire_lock().unwrap();
         assert!(u.acquire_lock().is_err());
+        let tx = u.start_transaction("test", 0);
+        u.finish_transaction(&tx, true, UpdateState::Available, "download verified");
+        assert!(u.acquire_lock().is_err(), "transaction completion must not release another guard");
+        assert_eq!(u.status_json().get_bool("lock_present"), Some(true));
         drop(_g1);
         assert!(u.acquire_lock().is_ok());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stale_lock_and_preinstall_cancel_work_safely() {
+        let dir = std::env::temp_dir().join(format!("aegis-upd-cancel-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut u = Updater::default_system();
+        u.state_dir = dir.clone();
+        // Dead PID + old timestamp should be reclaimed automatically
+        fs::write(dir.join("updater.lock"), "pid=999999 ts=1000
+").unwrap();
+        let _g = u.acquire_lock().expect("stale dead-pid lock should be reclaimed");
+
+        // Pre-install cancel allowed during DOWNLOADING (stage 2)
+        u.record_progress(2, "DOWNLOADING", "0.9.2-rc.1", 1024, 4096, true, "downloading");
+        assert!(u.request_cancel().is_ok());
+        assert!(u.is_cancel_requested());
+        u.clear_cancel();
+        assert!(!u.is_cancel_requested());
+
+        // Cancel rejected once installation begins (stage 6)
+        u.record_progress(6, "installing_components", "0.9.2-rc.1", 4096, 4096, true, "installing");
+        assert!(u.request_cancel().is_err());
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

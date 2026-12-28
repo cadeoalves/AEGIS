@@ -1,24 +1,16 @@
-# AEGIS
+# AEGIS AI Firewall (`v0.9.2-rc.1`)
 
-**AEGIS** — Intelligent on-premises network security platform featuring adaptive threat defense, secure connectivity, autonomous intelligence, and post-quantum-ready security profiles.
+> **EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE**
 
-- **Current Public Prerelease:** `v0.9.0-rc.2` (`beta` / `rc` — *not yet promoted to `stable`*)
-- **License:** `AGPL-3.0-only` (GNU Affero General Public License v3.0)
-- **Maintainer:** INMG (InManager)
-- **Documentation Portal:** https://cadeoalves.github.io/AEGIS/
-- **Releases & Downloads:** https://github.com/cadeoalves/AEGIS/releases
+Modular experimental firewall in Rust (`#![forbid(unsafe_code)]`) on Debian 13 AMD64 with **AGL v1.0** policy DSL, transactional `nftables` engine with durable rollback, 3-layer **DNS Intelligence**, **Suricata IDS/IPS**, **Threat Intelligence**, **AEGIS Vulnerability Intelligence (AVI)**, **Debian Package & Kernel Management**, **WireGuard VPN**, **Cluster HA (AGP v1.1)**, and **Quantum-Ready Security (AGP v1.2 — OpenSSL 3.5+ `X25519MLKEM768` + `Ed25519/ML-DSA-65`)**.
 
-## Key Capabilities
-- **Firewall & Kernel Data Plane:** Transactional `nftables` engine, NAT/port forwarding, Multi-WAN/SD-WAN, QoS (`CAKE`/`FQ-CoDel`), and stateful conntrack protection.
-- **Adaptive Threat Defense:** Multi-signal distributed attack correlation (`SYN`/`UDP`/`ICMP` flood, DNS amplification, auth abuse, flash-crowd distinction), bounded mitigation rules with automatic TTL expiration, and `aegis-fw-agent` privileged IPC isolation.
-- **Security & Identity:** TOTP MFA (RFC 6238) + single-use recovery codes, Argon2id password hashing, RBAC, Endpoint Guardian `nftables` isolation, DNS Shield, Content Shield, and Tunnel Guardian.
-- **Connectivity & HA:** WireGuard / IPsec VPN, AEGIS Connect (`aegis-connect` Linux `.deb`), and active/passive HA cluster daemon (`aegis-clusterd`).
-- **Native Updates:** Signed `.agp` bundles with Ed25519 manifest & artifact verification, atomic staging, and transactional rollback via GitHub or private on-premises AGP repositories.
+- **License:** `AGPL-3.0-only`
+- **Target OS:** Debian 13 (`trixie`) AMD64
+- **Frontend:** Vue 3 + TypeScript + Vite (6 locales: `en-US`, `pt-BR`, `pt-PT`, `es-ES`, `de-DE`, `fr-FR`, 100% local assets)
+- **Update Protocol:** Signed AGP (`Ed25519`) with SHA-256 verification and automatic health-check rollback
 
-## Quick Links
-- [Installation Guide](INSTALLATION_GUIDE.md)
-- [FAQ](FAQ.md)
-- [Known Limitations](KNOWN_LIMITATIONS.md)
-- [Security & Responsible Disclosure](SECURITY.md)
-- [Third-Party Notices](THIRD_PARTY_NOTICES.md)
-- [Building from Source](docs/installation/BUILD_FROM_SOURCE.md)
+## Documentation
+
+- [CHANGELOG.md](CHANGELOG.md) · [SECURITY.md](SECURITY.md) · [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md)
+- [AGENTS.md](AGENTS.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
+- [docs/EXECUTION_STATE.md](docs/EXECUTION_STATE.md) · [docs/AEGIS_PROTOCOL_SPEC.md](docs/AEGIS_PROTOCOL_SPEC.md) · [docs/FIRST_ACCESS_GUIDE.md](docs/FIRST_ACCESS_GUIDE.md)
