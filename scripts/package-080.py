@@ -7,9 +7,9 @@ import subprocess
 import tarfile
 import time
 
-VER = "0.9.1-rc.1"
+VER = "0.9.1-rc.2"
 root = pathlib.Path("/opt/projects/aegis")
-bin_dir = root / "dist/bin-091-rc1"
+bin_dir = root / "dist/bin-091-rc2"
 agp_path = root / f"dist/AEGIS-{VER}-amd64.agp"
 repo_rel = root / f"dist/aegis-update-repository/releases/{VER}"
 art_dir = repo_rel / "artifacts"

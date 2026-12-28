@@ -16,7 +16,7 @@ apt-get install -y -qq --no-install-recommends \
   debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools ca-certificates
 
 debootstrap --arch=amd64 --variant=minbase \
-  --include=linux-image-amd64,live-boot,systemd-sysv,ifupdown,isc-dhcp-client,nftables,unbound,dnsmasq,chrony,wireguard-tools,curl,argon2,openssl,nginx,iproute2,parted,dosfstools,e2fsprogs,grub2-common,grub-pc-bin,grub-efi-amd64-bin,ca-certificates,sudo,locales,kbd,dialog,python3,fdisk,squashfs-tools \
+  --include=linux-image-amd64,live-boot,systemd-sysv,ifupdown,isc-dhcp-client,nftables,unbound,dnsmasq,chrony,wireguard-tools,curl,argon2,openssl,nginx,iproute2,iputils-ping,parted,dosfstools,e2fsprogs,grub2-common,grub-pc-bin,grub-efi-amd64-bin,ca-certificates,sudo,locales,kbd,dialog,python3,fdisk,squashfs-tools \
   trixie "$WORK/rootfs" http://deb.debian.org/debian
 
 # Clean apt caches inside rootfs
@@ -32,6 +32,8 @@ cp -f /opt/projects/aegis/packaging/systemd/*.timer "$WORK/rootfs/etc/systemd/sy
 mkdir -p "$WORK/rootfs/etc/apt/sources.list.d"
 cp -f /opt/projects/aegis/packaging/apt/debian-security.sources "$WORK/rootfs/etc/apt/sources.list.d/debian-security.sources"
 echo "$VER" > "$WORK/rootfs/etc/aegis/version"
+mkdir -p "$WORK/rootfs/etc/sysctl.d"
+echo "net.ipv4.ping_group_range = 0 2147483647" > "$WORK/rootfs/etc/sysctl.d/99-aegis-ping.conf"
 cp -f "$PUB_KEY" "$WORK/rootfs/etc/aegis/trust/root.pub"
 chmod 644 "$WORK/rootfs/etc/aegis/trust/root.pub"
 

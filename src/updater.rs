@@ -1110,6 +1110,16 @@ impl Updater {
         self.record_progress(7, "migrating_configuration", &manifest.version, 0, 0, true, "Preserving and migrating appliance configuration");
         let _ = fs::copy(staged.join("manifest.json"), self.state_dir.join("installed_manifest.json"));
         if self.restart_services {
+            let sysctl_d = std::path::Path::new("/etc/sysctl.d");
+            if sysctl_d.is_dir() {
+                let ping_conf = sysctl_d.join("99-aegis-ping.conf");
+                let desired_ping = "net.ipv4.ping_group_range = 0 2147483647\n";
+                if fs::read_to_string(&ping_conf).ok().as_deref() != Some(desired_ping) {
+                    if fs::write(&ping_conf, desired_ping).is_ok() {
+                        let _ = Command::new("sysctl").args(["-p", "/etc/sysctl.d/99-aegis-ping.conf"]).status();
+                    }
+                }
+            }
             let nginx_conf_d = std::path::Path::new("/etc/nginx/conf.d");
             if nginx_conf_d.is_dir() {
                 let limit_file = nginx_conf_d.join("aegis-upload-limit.conf");

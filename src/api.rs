@@ -3264,7 +3264,35 @@ fn route_api(
                 return ("400 Bad Request", obj(vec![("error", Value::String("invalid JSON".into()))]));
             };
             let tool = b.get_str("tool").unwrap_or("");
-            let target = b.get_str("target").unwrap_or("");
+            let target = b.get_str("target").unwrap_or("").trim();
+            if tool == "ping" {
+                if let Some(ref sock) = st.fw_socket {
+                    if let Ok(r) = crate::ipc::call_agent(sock, &obj(vec![
+                        ("op", Value::String("diag_ping".into())),
+                        ("target", Value::String(target.into())),
+                        ("count", Value::Number(2.0)),
+                        ("ipv6", Value::Bool(target.contains(':'))),
+                        ("correlation_id", Value::String(cid.into())),
+                    ])) {
+                        if r.get_bool("ok") == Some(true) {
+                            if let Some(data) = r.get("data").cloned() {
+                                let out = data.get_str("output").unwrap_or("").to_string();
+                                let ok = data.get_bool("ok").unwrap_or(false);
+                                st.audit.record(cid, &sess.username, sess.role.as_str(), "diagnostic_job", tool, if ok { "ok" } else { "err" }, target);
+                                return ("200 OK", obj(vec![
+                                    ("tool", Value::String("ping".into())),
+                                    ("target", Value::String(target.into())),
+                                    ("ok", Value::Bool(ok)),
+                                    ("stdout", Value::String(out)),
+                                    ("stderr", Value::String(String::new())),
+                                ]));
+                            }
+                        } else if let Some(err) = r.get_str("error") {
+                            return ("400 Bad Request", obj(vec![("error", Value::String(err.into()))]));
+                        }
+                    }
+                }
+            }
             match crate::command_center::run_typed_diagnostic(tool, target) {
                 Ok(res) => {
                     st.audit.record(cid, &sess.username, sess.role.as_str(), "diagnostic_job", tool, "ok", target);

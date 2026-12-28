@@ -114,8 +114,10 @@ const aptInventory = ref<any[]>([])
 const aptSearchQ = ref('')
 const aptSearchRes = ref<any[]>([])
 const aptSimOutput = ref('')
+const aptTermExpanded = ref(false)
 const aptHistory = ref<string[]>([])
 const kernList = ref<any>(null)
+const kernTermOutput = ref('')
 const aptRepos = ref<any[]>([])
 const newRepo = reactive({ uri: '', suite: 'trixie', components: 'main', signed_by: '/usr/share/keyrings/debian-archive-keyring.gpg' })
 
@@ -396,13 +398,24 @@ async function loadAptUpgradable() {
   } catch (e: any) { notify(e.message, 'err') }
 }
 
+function copyTermText(val: string) {
+  if (!val) return
+  navigator.clipboard?.writeText(val).then(() => notify('OK', 'ok')).catch(() => {})
+}
+
 async function refreshApt() {
   updBusy.value = true
+  aptSimOutput.value = `[${new Date().toLocaleTimeString()}] $ apt-get update\n`
   try {
-    await api('/api/v1/system/apt/refresh', 'POST', {})
+    const r = await api('/api/v1/system/apt/refresh', 'POST', {})
+    const out = pkgData(r)?.output || 'APT package index refreshed.'
+    aptSimOutput.value += out
     await loadAptUpgradable()
     notify('OK', 'ok')
-  } catch (e: any) { notify(e.message, 'err') }
+  } catch (e: any) {
+    aptSimOutput.value += `ERROR: ${e.message}`
+    notify(e.message, 'err')
+  }
   finally { updBusy.value = false }
 }
 
@@ -424,21 +437,29 @@ async function toggleHold(pkg: string, hold: boolean) {
 
 async function simulateApt(mode: string) {
   updBusy.value = true
+  aptSimOutput.value = `[${new Date().toLocaleTimeString()}] $ apt-get -s ${mode === 'full' ? 'full-upgrade' : 'upgrade'} (${mode})\n`
   try {
     const r = await api('/api/v1/system/apt/simulate', 'POST', { mode })
-    aptSimOutput.value = pkgData(r)?.output || ''
-  } catch (e: any) { notify(e.message, 'err') }
+    aptSimOutput.value += pkgData(r)?.output || ''
+  } catch (e: any) {
+    aptSimOutput.value += `ERROR: ${e.message}`
+    notify(e.message, 'err')
+  }
   finally { updBusy.value = false }
 }
 
 async function runAptUpgrade(mode: string, download_only = false) {
   updBusy.value = true
+  aptSimOutput.value = `[${new Date().toLocaleTimeString()}] $ apt-get ${download_only ? '-d ' : ''}upgrade (${mode})\n`
   try {
     const r = await api('/api/v1/system/apt/upgrade', 'POST', { mode, download_only })
-    aptSimOutput.value = pkgData(r)?.output || ''
+    aptSimOutput.value += pkgData(r)?.output || 'OK'
     await loadAptUpgradable()
     notify('OK', 'ok')
-  } catch (e: any) { notify(e.message, 'err') }
+  } catch (e: any) {
+    aptSimOutput.value += `ERROR: ${e.message}`
+    notify(e.message, 'err')
+  }
   finally { updBusy.value = false }
 }
 
@@ -448,21 +469,31 @@ async function loadKernels() {
 
 async function installKernel(pkg: string) {
   updBusy.value = true
+  kernTermOutput.value = `[${new Date().toLocaleTimeString()}] $ apt-get install -y ${pkg}\n`
   try {
-    await api('/api/v1/system/kernel/install', 'POST', { kernel_version: pkg })
+    const r = await api('/api/v1/system/kernel/install', 'POST', { kernel_version: pkg })
+    kernTermOutput.value += pkgData(r)?.output || `Kernel ${pkg} installed.`
     await loadKernels()
     notify('OK', 'ok')
-  } catch (e: any) { notify(e.message, 'err') }
+  } catch (e: any) {
+    kernTermOutput.value += `ERROR: ${e.message}`
+    notify(e.message, 'err')
+  }
   finally { updBusy.value = false }
 }
 
 async function removeKernel(pkg: string) {
   updBusy.value = true
+  kernTermOutput.value = `[${new Date().toLocaleTimeString()}] $ apt-get remove -y ${pkg}\n`
   try {
-    await api('/api/v1/system/kernel/remove', 'POST', { kernel_version: pkg })
+    const r = await api('/api/v1/system/kernel/remove', 'POST', { kernel_version: pkg })
+    kernTermOutput.value += pkgData(r)?.output || `Kernel ${pkg} removed.`
     await loadKernels()
     notify('OK', 'ok')
-  } catch (e: any) { notify(e.message, 'err') }
+  } catch (e: any) {
+    kernTermOutput.value += `ERROR: ${e.message}`
+    notify(e.message, 'err')
+  }
   finally { updBusy.value = false }
 }
 
@@ -906,7 +937,22 @@ onUnmounted(stopUpdPoll)
           <input v-model="aptSearchQ" :placeholder="t('vw_system.apt_search_ph')" class="input" @keyup.enter="searchApt" />
           <button class="btn btn-sec" @click="searchApt">{{ t('vw_system.refresh_btn') }}</button>
         </div>
-        <div v-if="aptSimOutput" class="raw-code mb-2" style="max-height:180px;overflow:auto">{{ aptSimOutput }}</div>
+        <div v-if="aptSimOutput" class="mb-2" style="border-radius:10px;overflow:hidden;border:1px solid #30343c">
+          <div style="background:#1c1e22;color:#e5e7eb;padding:7px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid #2d3139">
+            <div class="flex" style="align-items:center;gap:8px">
+              <span style="width:10px;height:10px;border-radius:50%;background:#ef4444;display:inline-block"></span>
+              <span style="width:10px;height:10px;border-radius:50%;background:#f59e0b;display:inline-block"></span>
+              <span style="width:10px;height:10px;border-radius:50%;background:#22c55e;display:inline-block"></span>
+              <span class="mono" style="font-size:12px;font-weight:600;margin-left:4px">apt-get terminal</span>
+            </div>
+            <div class="flex" style="gap:6px">
+              <button class="btn btn-sm" style="background:#262930;color:#e5e7eb;border:1px solid #3b404a" @click="copyTermText(aptSimOutput)">{{ t('vw_system.upd_con_copy') }}</button>
+              <button class="btn btn-sm" style="background:#262930;color:#e5e7eb;border:1px solid #3b404a" @click="aptTermExpanded = !aptTermExpanded">{{ aptTermExpanded ? t('vw_system.upd_con_collapse') : t('vw_system.upd_con_expand') }}</button>
+              <button class="btn btn-sm" style="background:#262930;color:#e5e7eb;border:1px solid #3b404a" @click="aptSimOutput = ''">×</button>
+            </div>
+          </div>
+          <pre class="mono" :style="{ margin: 0, background: '#141619', color: '#d1d5db', padding: '10px 12px', fontSize: '12px', lineHeight: '1.5', whiteSpace: 'pre-wrap', wordBreak: 'break-word', overflow: 'auto', maxHeight: aptTermExpanded ? '420px' : '200px' }">{{ aptSimOutput }}</pre>
+        </div>
         <div class="tbl-wrap mb-2"><table class="tbl"><thead><tr><th>Package</th><th>Installed</th><th>Candidate</th><th>Origin</th><th>Status</th><th></th></tr></thead><tbody>
           <tr v-for="p in aptUpgradable.filter((x: any) => updTab !== 'security' || x.security)" :key="p.package">
             <td class="mono">{{ p.package }}</td>
@@ -931,6 +977,21 @@ onUnmounted(stopUpdPoll)
         <div class="flex mb-2" style="gap:8px">
           <button class="btn btn-primary" @click="loadKernels">{{ t('vw_system.refresh_btn') }}</button>
           <button class="btn btn-sec" @click="installKernel('linux-image-amd64')">{{ t('vw_system.kern_install') }}</button>
+        </div>
+        <div v-if="kernTermOutput" class="mb-2" style="border-radius:10px;overflow:hidden;border:1px solid #30343c">
+          <div style="background:#1c1e22;color:#e5e7eb;padding:7px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid #2d3139">
+            <div class="flex" style="align-items:center;gap:8px">
+              <span style="width:10px;height:10px;border-radius:50%;background:#ef4444;display:inline-block"></span>
+              <span style="width:10px;height:10px;border-radius:50%;background:#f59e0b;display:inline-block"></span>
+              <span style="width:10px;height:10px;border-radius:50%;background:#22c55e;display:inline-block"></span>
+              <span class="mono" style="font-size:12px;font-weight:600;margin-left:4px">kernel terminal</span>
+            </div>
+            <div class="flex" style="gap:6px">
+              <button class="btn btn-sm" style="background:#262930;color:#e5e7eb;border:1px solid #3b404a" @click="copyTermText(kernTermOutput)">{{ t('vw_system.upd_con_copy') }}</button>
+              <button class="btn btn-sm" style="background:#262930;color:#e5e7eb;border:1px solid #3b404a" @click="kernTermOutput = ''">×</button>
+            </div>
+          </div>
+          <pre class="mono" style="margin:0;background:#141619;color:#d1d5db;padding:10px 12px;font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word;overflow:auto;max-height:220px">{{ kernTermOutput }}</pre>
         </div>
         <div v-if="kernList" class="tbl-wrap"><table class="tbl"><thead><tr><th>Kernel</th><th>Package</th><th>Initramfs</th><th>Status</th><th></th></tr></thead><tbody>
           <tr v-for="k in (kernList.installed_kernels || [])" :key="k.version">

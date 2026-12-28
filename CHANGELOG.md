@@ -1,3 +1,11 @@
+## [0.9.2-rc.6] - 2026-12-28 (EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE)
+
+### Fixed
+- **Unified Terminal Console UI (`SystemView.vue`):** Replaced plain inline text output in Debian Packages, Security Updates, and Kernel Management with a macOS-inspired dark terminal window (`#141619`) supporting proper line-by-line `pre-wrap`, Copy, Expand/Collapse, and Clear controls.
+- **System `ping` Fix (`api.rs`, `updater.rs`, `build-iso.sh`):**
+  - Routed `CommandCenter` `ping` jobs (`/api/v1/diagnostics/jobs`) through `aegis-fw-agent` (`CAP_NET_RAW`) instead of unprivileged `aegis-web`.
+  - Enabled `net.ipv4.ping_group_range = 0 2147483647` via `/etc/sysctl.d/99-aegis-ping.conf` during `aegis-updater` upgrades and in the ISO rootfs (`iputils-ping` included).
+
 ## [0.9.2-rc.5] - 2026-12-28 (EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE)
 
 ### Fixed
