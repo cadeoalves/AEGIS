@@ -29,7 +29,10 @@ fn curl_call(
     out_file: Option<&Path>,
     verify_tls: bool,
 ) -> Result<String, String> {
-    let mut cfg = format!("url = \"{}\"\nsilent\nshow-error\nfail-with-body\nmax-time = 60\n", url.replace('"', ""));
+    let mut cfg = format!(
+        "url = \"{}\"\nsilent\nshow-error\nfail-with-body\nlocation\nconnect-timeout = 15\nspeed-limit = 1024\nspeed-time = 20\nmax-time = 300\n",
+        url.replace('"', "")
+    );
     if !verify_tls {
         cfg.push_str("insecure\n");
     }
@@ -47,9 +50,6 @@ fn curl_call(
         if let Some(parent) = out.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        // Enable resume (`-C -`) for interrupted downloads!
-        args.push("-C".into());
-        args.push("-".into());
         args.push("-o".into());
         args.push(out.to_string_lossy().into_owned());
     }
@@ -74,6 +74,90 @@ fn curl_call(
         ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn curl_download_with_progress(
+    u: &Updater,
+    tx_id: &str,
+    url: &str,
+    out_file: &Path,
+    total_bytes: u64,
+    target_ver: &str,
+    verify_tls: bool,
+) -> Result<(), String> {
+    if let Some(parent) = out_file.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let max_attempts = 3usize;
+    let mut last_err = String::new();
+    for attempt in 1..=max_attempts {
+        let mut cfg = format!(
+            "url = \"{}\"\nsilent\nshow-error\nfail-with-body\nlocation\nconnect-timeout = 15\nspeed-limit = 1024\nspeed-time = 25\nmax-time = 600\n",
+            url.replace('"', "")
+        );
+        if !verify_tls {
+            cfg.push_str("insecure\n");
+        }
+        let mut args = vec!["-K".to_string(), "-".to_string()];
+        // Only resume when retrying within the same verified manifest transaction
+        if attempt > 1 && out_file.exists() {
+            args.push("-C".into());
+            args.push("-".into());
+        } else if out_file.exists() {
+            let _ = fs::remove_file(out_file);
+        }
+        args.push("-o".into());
+        args.push(out_file.to_string_lossy().into_owned());
+
+        u.append_tx_log(
+            tx_id,
+            "INFO",
+            "DOWNLOADING",
+            &format!("Attempt {attempt}/{max_attempts}: downloading {}", out_file.file_name().unwrap_or_default().to_string_lossy()),
+        );
+        let mut child = Command::new("curl")
+            .args(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("curl unavailable: {e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(cfg.as_bytes());
+        }
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    let mut err_buf = String::new();
+                    if let Some(mut se) = child.stderr.take() {
+                        use std::io::Read;
+                        let _ = se.read_to_string(&mut err_buf);
+                    }
+                    let dl_bytes = fs::metadata(out_file).map(|m| m.len()).unwrap_or(0);
+                    if status.success() {
+                        u.record_progress(2, "DOWNLOADING", target_ver, dl_bytes, total_bytes, true, &format!("Downloaded {dl_bytes} bytes"));
+                        return Ok(());
+                    }
+                    last_err = format!("AGP download failed ({url}): {}", err_buf.trim());
+                    u.append_tx_log(tx_id, "WARNING", "DOWNLOADING", &last_err);
+                    break;
+                }
+                Ok(None) => {
+                    let dl_bytes = fs::metadata(out_file).map(|m| m.len()).unwrap_or(0);
+                    u.record_progress(2, "DOWNLOADING", target_ver, dl_bytes, total_bytes, true, &format!("Downloading... {dl_bytes}/{total_bytes} bytes"));
+                    std::thread::sleep(std::time::Duration::from_millis(750));
+                }
+                Err(e) => {
+                    last_err = format!("curl wait error: {e}");
+                    break;
+                }
+            }
+        }
+        if attempt < max_attempts {
+            std::thread::sleep(std::time::Duration::from_secs(attempt as u64 * 2));
+        }
+    }
+    Err(last_err)
 }
 
 fn probe_available_channels(base: &str, arch: &str, verify_tls: bool) -> Vec<Value> {
@@ -231,6 +315,7 @@ fn agp_download(u: &Updater) -> Result<PathBuf, String> {
         return Err("no update available to download".into());
     }
     let latest = check.get_str("latest_version").ok_or("missing latest_version")?;
+    let tx_id = u.start_transaction(latest, 0);
     let base = if cfg.provider == "github" {
         format!("https://raw.githubusercontent.com/{}/main", cfg.github_repo.trim_matches('/'))
     } else {
@@ -238,44 +323,80 @@ fn agp_download(u: &Updater) -> Result<PathBuf, String> {
     };
     let staged = u.state_dir.join("staged").join(latest);
     let _ = fs::remove_dir_all(&staged);
-    fs::create_dir_all(staged.join("artifacts")).map_err(|e| e.to_string())?;
+    if let Err(e) = fs::create_dir_all(staged.join("artifacts")) {
+        u.finish_transaction(&tx_id, false, UpdateState::Failed, &e.to_string());
+        return Err(e.to_string());
+    }
     u.record_state(UpdateState::Downloading, latest, "downloading manifest and signature");
+    u.append_tx_log(&tx_id, "INFO", "DOWNLOADING", "Downloading manifest.json and manifest.sig");
 
     let m_path = staged.join("manifest.json");
     let s_path = staged.join("manifest.sig");
-    let _ = curl_call(&format!("{base}/releases/{latest}/manifest.json"), None, Some(&m_path), cfg.verify_tls)?;
-    let _ = curl_call(&format!("{base}/releases/{latest}/manifest.sig"), None, Some(&s_path), cfg.verify_tls)?;
+    if let Err(e) = curl_call(&format!("{base}/releases/{latest}/manifest.json"), None, Some(&m_path), cfg.verify_tls)
+        .and_then(|_| curl_call(&format!("{base}/releases/{latest}/manifest.sig"), None, Some(&s_path), cfg.verify_tls))
+    {
+        u.finish_transaction(&tx_id, false, UpdateState::Failed, &e);
+        return Err(e);
+    }
 
-    let manifest = ReleaseManifest::from_json_str(&fs::read_to_string(&m_path).map_err(|e| e.to_string())?)?;
+    let manifest = match fs::read_to_string(&m_path)
+        .map_err(|e| e.to_string())
+        .and_then(|s| ReleaseManifest::from_json_str(&s))
+    {
+        Ok(m) => m,
+        Err(e) => {
+            u.finish_transaction(&tx_id, false, UpdateState::Failed, &e);
+            return Err(e);
+        }
+    };
     let total_bytes: u64 = manifest.artifacts.iter().map(|a| a.size).sum();
     if cfg.provider == "github" {
         let gh_rel = format!("https://github.com/{}/releases/download/v{latest}", cfg.github_repo.trim_matches('/'));
         let agp_file = staged.join(format!("AEGIS-{latest}-{}.agp", u.arch));
         let agp_sig = staged.join(format!("AEGIS-{latest}-{}.agp.sig", u.arch));
-        u.record_progress(2, "downloading", latest, 0, total_bytes, true, &format!("Downloading AEGIS-{latest}-{}.agp from GitHub Releases", u.arch));
-        let _ = curl_call(&format!("{gh_rel}/AEGIS-{latest}-{}.agp", u.arch), None, Some(&agp_file), cfg.verify_tls)?;
-        let _ = curl_call(&format!("{gh_rel}/AEGIS-{latest}-{}.agp.sig", u.arch), None, Some(&agp_sig), cfg.verify_tls)?;
-        if cfg.require_signed_artifacts {
-            aegis::signing::verify_file_ed25519(&u.trust_dir.join("root.pub"), &agp_file, &agp_sig)?;
+        u.record_progress(2, "DOWNLOADING", latest, 0, total_bytes, true, &format!("Downloading AEGIS-{latest}-{}.agp from GitHub Releases", u.arch));
+        if let Err(e) = curl_download_with_progress(u, &tx_id, &format!("{gh_rel}/AEGIS-{latest}-{}.agp", u.arch), &agp_file, total_bytes, latest, cfg.verify_tls)
+            .and_then(|_| curl_call(&format!("{gh_rel}/AEGIS-{latest}-{}.agp.sig", u.arch), None, Some(&agp_sig), cfg.verify_tls).map(|_| ()))
+        {
+            u.finish_transaction(&tx_id, false, UpdateState::Failed, &e);
+            return Err(e);
         }
+        u.append_tx_log(&tx_id, "INFO", "VERIFYING", "Verifying Ed25519 package signature");
+        if cfg.require_signed_artifacts {
+            if let Err(e) = aegis::signing::verify_file_ed25519(&u.trust_dir.join("root.pub"), &agp_file, &agp_sig) {
+                u.finish_transaction(&tx_id, false, UpdateState::Failed, &e);
+                return Err(e);
+            }
+        }
+        u.append_tx_log(&tx_id, "SUCCESS", "VERIFYING", "Ed25519 signature verified; unpacking bundle");
         let unpack_dir = staged.join("bundle");
-        u.unpack_agp_bundle(&agp_file, &unpack_dir)?;
+        if let Err(e) = u.unpack_agp_bundle(&agp_file, &unpack_dir) {
+            u.finish_transaction(&tx_id, false, UpdateState::Failed, &e);
+            return Err(e);
+        }
         for art in &manifest.artifacts {
             let src_bin = unpack_dir.join("usr/local/bin").join(&art.name);
             let dst_bin = staged.join("artifacts").join(&art.name);
-            fs::copy(&src_bin, &dst_bin).map_err(|e| format!("missing {} in agp bundle: {e}", art.name))?;
+            if let Err(e) = fs::copy(&src_bin, &dst_bin) {
+                let msg = format!("missing {} in agp bundle: {e}", art.name);
+                u.finish_transaction(&tx_id, false, UpdateState::Failed, &msg);
+                return Err(msg);
+            }
         }
         let _ = fs::remove_dir_all(&unpack_dir);
-        u.record_progress(2, "downloading", latest, total_bytes, total_bytes, true, "Downloaded and verified GitHub .agp release");
+        u.record_progress(2, "DOWNLOADING", latest, total_bytes, total_bytes, true, "Downloaded and verified GitHub .agp release");
     } else {
         let mut dl_bytes: u64 = 0;
-        u.record_progress(2, "downloading", latest, 0, total_bytes, true, &format!("Downloading {} artifacts ({total_bytes} bytes)", manifest.artifacts.len()));
+        u.record_progress(2, "DOWNLOADING", latest, 0, total_bytes, true, &format!("Downloading {} artifacts ({total_bytes} bytes)", manifest.artifacts.len()));
         for art in &manifest.artifacts {
             let a_url = format!("{base}/releases/{latest}/artifacts/{}", art.name);
             let a_dst = staged.join("artifacts").join(&art.name);
-            let _ = curl_call(&a_url, None, Some(&a_dst), cfg.verify_tls)?;
+            if let Err(e) = curl_download_with_progress(u, &tx_id, &a_url, &a_dst, total_bytes, latest, cfg.verify_tls) {
+                u.finish_transaction(&tx_id, false, UpdateState::Failed, &e);
+                return Err(e);
+            }
             dl_bytes = dl_bytes.saturating_add(fs::metadata(&a_dst).map(|m| m.len()).unwrap_or(art.size));
-            u.record_progress(2, "downloading", latest, dl_bytes, total_bytes, true, &format!("Downloaded {} ({dl_bytes}/{total_bytes} bytes)", art.name));
+            u.record_progress(2, "DOWNLOADING", latest, dl_bytes, total_bytes, true, &format!("Downloaded {} ({dl_bytes}/{total_bytes} bytes)", art.name));
         }
     }
     u.record_state(UpdateState::Staging, latest, "artifacts staged; verifying");
@@ -343,14 +464,26 @@ fn main() {
                 agp_download(&u)
             };
             staged_res.and_then(|s| {
-                u.install_from_staged(&s, health_override.as_deref())
-                    .map(|ver| {
-                        obj(vec![
+                let tx_id = u.read_json_obj(&u.progress_path())
+                    .get("tx_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| u.start_transaction("staged", 0));
+                match u.install_from_staged(&s, health_override.as_deref()) {
+                    Ok(ver) => {
+                        u.finish_transaction(&tx_id, true, UpdateState::Completed, &format!("Installed AEGIS {ver} successfully"));
+                        Ok(obj(vec![
                             ("ok", Value::Bool(true)),
+                            ("tx_id", Value::String(tx_id)),
                             ("installed_version", Value::String(ver)),
                         ])
-                        .to_json_string()
-                    })
+                        .to_json_string())
+                    }
+                    Err(e) => {
+                        u.finish_transaction(&tx_id, false, UpdateState::Failed, &e);
+                        Err(e)
+                    }
+                }
             })
         }
         Some("install-offline") => {

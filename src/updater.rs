@@ -24,18 +24,28 @@ pub const MIN_FREE_DISK_BYTES: u64 = 64 * 1024 * 1024;
 pub enum UpdateState {
     Idle,
     Checking,
+    Preflight,
     Available,
     Downloading,
     Verifying,
     Staging,
+    BackingUp,
     Backup,
+    Preparing,
     Installing,
+    Migrating,
+    Restarting,
     HealthCheck,
+    ConnectivityCheck,
     Commit,
     Completed,
+    Cancelled,
     Failed,
+    RollingBack,
     Rollback,
+    RolledBack,
     RecoveryCheck,
+    RecoveryRequired,
     Restored,
 }
 
@@ -44,18 +54,28 @@ impl UpdateState {
         match self {
             UpdateState::Idle => "IDLE",
             UpdateState::Checking => "CHECKING",
+            UpdateState::Preflight => "PREFLIGHT",
             UpdateState::Available => "AVAILABLE",
             UpdateState::Downloading => "DOWNLOADING",
             UpdateState::Verifying => "VERIFYING",
             UpdateState::Staging => "STAGING",
+            UpdateState::BackingUp => "BACKING_UP",
             UpdateState::Backup => "BACKUP",
+            UpdateState::Preparing => "PREPARING",
             UpdateState::Installing => "INSTALLING",
+            UpdateState::Migrating => "MIGRATING",
+            UpdateState::Restarting => "RESTARTING",
             UpdateState::HealthCheck => "HEALTH_CHECK",
+            UpdateState::ConnectivityCheck => "CONNECTIVITY_CHECK",
             UpdateState::Commit => "COMMIT",
             UpdateState::Completed => "COMPLETED",
+            UpdateState::Cancelled => "CANCELLED",
             UpdateState::Failed => "FAILED",
+            UpdateState::RollingBack => "ROLLING_BACK",
             UpdateState::Rollback => "ROLLBACK",
+            UpdateState::RolledBack => "ROLLED_BACK",
             UpdateState::RecoveryCheck => "RECOVERY_CHECK",
+            UpdateState::RecoveryRequired => "RECOVERY_REQUIRED",
             UpdateState::Restored => "RESTORED",
         }
     }
@@ -301,6 +321,197 @@ impl Updater {
         self.state_dir.join("progress.json")
     }
 
+    pub fn tx_logs_dir(&self) -> PathBuf {
+        self.state_dir.join("tx_logs")
+    }
+
+    pub fn sanitize_log_message(msg: &str) -> String {
+        let mut out = msg.to_string();
+        for prefix in ["github_pat_", "ghp_", "sk-", "Bearer ", "Authorization:"] {
+            if let Some(idx) = out.find(prefix) {
+                let tail_end = out[idx..]
+                    .find(|c: char| c.is_whitespace() || c == '"' || c == '\'')
+                    .map(|off| idx + off)
+                    .unwrap_or(out.len());
+                out.replace_range(idx..tail_end, "[REDACTED]");
+            }
+        }
+        out
+    }
+
+    pub fn start_transaction(&self, target_version: &str, total_bytes: u64) -> String {
+        let _ = fs::create_dir_all(self.tx_logs_dir());
+        let now = now_epoch();
+        let tx_id = format!("tx-{now}-{}", std::process::id());
+        let mut m = std::collections::BTreeMap::new();
+        m.insert("active".into(), Value::Bool(true));
+        m.insert("task_id".into(), Value::String(tx_id.clone()));
+        m.insert("tx_id".into(), Value::String(tx_id.clone()));
+        m.insert("worker_pid".into(), Value::Number(std::process::id() as f64));
+        m.insert("worker_status".into(), Value::String("running".into()));
+        m.insert("stage_index".into(), Value::Number(1.0));
+        m.insert("stage_total".into(), Value::Number(11.0));
+        m.insert("stage_key".into(), Value::String("PREFLIGHT".into()));
+        m.insert("phase".into(), Value::String("PREFLIGHT".into()));
+        m.insert("progress_pct".into(), Value::Number(5.0));
+        m.insert("bytes_downloaded".into(), Value::Number(0.0));
+        m.insert("bytes_total".into(), Value::Number(total_bytes as f64));
+        m.insert("speed_bps".into(), Value::Number(0.0));
+        m.insert("eta_secs".into(), Value::Null);
+        m.insert("retry_count".into(), Value::Number(0.0));
+        m.insert("current_version".into(), Value::String(self.installed_version()));
+        m.insert("target_version".into(), Value::String(target_version.into()));
+        m.insert("started_at".into(), Value::Number(now as f64));
+        m.insert("updated_at".into(), Value::Number(now as f64));
+        m.insert("last_activity_at".into(), Value::Number(now as f64));
+        m.insert("completed_at".into(), Value::Null);
+        m.insert("error_details".into(), Value::Null);
+        m.insert("logs".into(), Value::Array(vec![]));
+        let _ = atomic_write_file(
+            &self.progress_path(),
+            Value::Object(m).to_json_string().as_bytes(),
+            Some(0o644),
+        );
+        self.append_tx_log(
+            &tx_id,
+            "INFO",
+            "PREFLIGHT",
+            &format!("Started update transaction {tx_id} -> {target_version}"),
+        );
+        tx_id
+    }
+
+    pub fn append_tx_log(&self, tx_id: &str, level: &str, phase: &str, msg: &str) {
+        if tx_id.is_empty() || tx_id.contains("..") || tx_id.contains('/') {
+            return;
+        }
+        let _ = fs::create_dir_all(self.tx_logs_dir());
+        let clean = Self::sanitize_log_message(msg);
+        let entry = obj(vec![
+            ("ts", Value::Number(now_epoch() as f64)),
+            ("tx_id", Value::String(tx_id.into())),
+            ("level", Value::String(level.into())),
+            ("phase", Value::String(phase.into())),
+            ("message", Value::String(clean)),
+        ]);
+        if let Ok(mut f) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.tx_logs_dir().join(format!("{tx_id}.jsonl")))
+        {
+            let _ = writeln!(f, "{}", entry.to_json_string());
+        }
+    }
+
+    pub fn read_tx_logs(&self, tx_id: Option<&str>, limit: usize) -> Vec<Value> {
+        let target_id = tx_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.contains("..") && !s.contains('/'))
+            .map(str::to_string)
+            .or_else(|| {
+                let prog = self.read_json_obj(&self.progress_path());
+                prog.get("tx_id")
+                    .or_else(|| prog.get("task_id"))
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+            });
+        let Some(id) = target_id else {
+            return Vec::new();
+        };
+        let Ok(f) = fs::File::open(self.tx_logs_dir().join(format!("{id}.jsonl"))) else {
+            return Vec::new();
+        };
+        let lines: Vec<String> = BufReader::new(f).lines().map_while(Result::ok).collect();
+        let cap = limit.clamp(1, 500);
+        let start = lines.len().saturating_sub(cap);
+        lines[start..]
+            .iter()
+            .filter_map(|l| json::parse(l).ok())
+            .collect()
+    }
+
+    pub fn finish_transaction(&self, tx_id: &str, ok: bool, state: UpdateState, detail: &str) {
+        let now = now_epoch();
+        let clean = Self::sanitize_log_message(detail);
+        let mut m = self.read_json_obj(&self.progress_path());
+        m.insert("active".into(), Value::Bool(false));
+        m.insert("tx_id".into(), Value::String(tx_id.into()));
+        m.insert("task_id".into(), Value::String(tx_id.into()));
+        m.insert("worker_status".into(), Value::String(if ok { "completed" } else { "failed" }.into()));
+        m.insert("phase".into(), Value::String(state.as_str().into()));
+        m.insert("stage_key".into(), Value::String(state.as_str().into()));
+        m.insert("updated_at".into(), Value::Number(now as f64));
+        m.insert("last_activity_at".into(), Value::Number(now as f64));
+        m.insert("completed_at".into(), Value::Number(now as f64));
+        if ok {
+            m.insert("progress_pct".into(), Value::Number(100.0));
+            m.insert("error_details".into(), Value::Null);
+        } else {
+            m.insert("error_details".into(), Value::String(clean.clone()));
+        }
+        let target_v = m.get("target_version").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let _ = atomic_write_file(
+            &self.progress_path(),
+            Value::Object(m).to_json_string().as_bytes(),
+            Some(0o644),
+        );
+        self.append_tx_log(
+            tx_id,
+            if ok { "SUCCESS" } else { "ERROR" },
+            state.as_str(),
+            &clean,
+        );
+        self.record_state(state, &target_v, &clean);
+        let _ = fs::remove_file(self.state_dir.join("updater.lock"));
+    }
+
+    pub fn reconcile_stale_progress(&self) {
+        let prog_path = self.progress_path();
+        let mut m = self.read_json_obj(&prog_path);
+        if m.get("active").and_then(|v| v.as_bool()) != Some(true) {
+            return;
+        }
+        let now = now_epoch();
+        let last = m
+            .get("last_activity_at")
+            .or_else(|| m.get("updated_at"))
+            .and_then(|v| v.as_f64())
+            .map(|x| x as u64)
+            .unwrap_or(0);
+        let pid_dead = m
+            .get("worker_pid")
+            .and_then(|v| v.as_f64())
+            .map(|p| {
+                let p_dir = PathBuf::from(format!("/proc/{}", p as u64));
+                cfg!(target_os = "linux") && !p_dir.exists()
+            })
+            .unwrap_or(false);
+        let stalled = now.saturating_sub(last) > 180;
+        if pid_dead || stalled {
+            let tx_id = m
+                .get("tx_id")
+                .or_else(|| m.get("task_id"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("tx-unknown")
+                .to_string();
+            let reason = if pid_dead {
+                "Update worker process exited unexpectedly; transaction marked FAILED"
+            } else {
+                "Update transaction stalled with no activity for >180s; marked FAILED"
+            };
+            m.insert("active".into(), Value::Bool(false));
+            m.insert("worker_status".into(), Value::String("stalled_or_dead".into()));
+            m.insert("phase".into(), Value::String("FAILED".into()));
+            m.insert("stage_key".into(), Value::String("FAILED".into()));
+            m.insert("completed_at".into(), Value::Number(now as f64));
+            m.insert("error_details".into(), Value::String(reason.into()));
+            let _ = atomic_write_file(&prog_path, Value::Object(m).to_json_string().as_bytes(), Some(0o644));
+            self.append_tx_log(&tx_id, "ERROR", "FAILED", reason);
+            self.record_state(UpdateState::Failed, "", reason);
+            let _ = fs::remove_file(self.state_dir.join("updater.lock"));
+        }
+    }
+
     pub fn read_json_obj(&self, path: &Path) -> std::collections::BTreeMap<String, Value> {
         fs::read_to_string(path)
             .ok()
@@ -355,11 +566,22 @@ impl Updater {
         } else {
             ((stage_index.min(11) * 100) / 11).min(99)
         };
+        let speed_bps = if elapsed > 0 && bytes_downloaded > 0 {
+            bytes_downloaded / elapsed
+        } else {
+            0
+        };
+        let eta_secs = if speed_bps > 0 && bytes_total > bytes_downloaded {
+            Some((bytes_total - bytes_downloaded) / speed_bps)
+        } else {
+            None
+        };
+        let clean_msg = Self::sanitize_log_message(log_msg);
         let mut logs = match m.get("logs") {
             Some(Value::Array(a)) if !(stage_index <= 1 && active && m.get("active").and_then(|v| v.as_bool()) != Some(true)) => a.clone(),
             _ => Vec::new(),
         };
-        let line = format!("[{now}] [{stage_key}] {log_msg}");
+        let line = format!("[{now}] [{stage_key}] {clean_msg}");
         logs.push(Value::String(line.clone()));
         if logs.len() > 120 {
             let d = logs.len() - 120;
@@ -367,22 +589,37 @@ impl Updater {
         }
         m.insert("active".into(), Value::Bool(active));
         m.insert("task_id".into(), Value::String(task_id.clone()));
+        m.insert("tx_id".into(), Value::String(task_id.clone()));
+        m.insert("worker_pid".into(), Value::Number(std::process::id() as f64));
+        m.insert("worker_status".into(), Value::String(if active { "running" } else { "idle" }.into()));
         m.insert("stage_index".into(), Value::Number(stage_index as f64));
         m.insert("stage_total".into(), Value::Number(11.0));
         m.insert("stage_key".into(), Value::String(stage_key.into()));
+        m.insert("phase".into(), Value::String(stage_key.into()));
         m.insert("progress_pct".into(), Value::Number(pct as f64));
         m.insert("bytes_downloaded".into(), Value::Number(bytes_downloaded as f64));
         m.insert("bytes_total".into(), Value::Number(bytes_total as f64));
+        m.insert("speed_bps".into(), Value::Number(speed_bps as f64));
+        m.insert("eta_secs".into(), eta_secs.map(|s| Value::Number(s as f64)).unwrap_or(Value::Null));
         m.insert("started_at".into(), Value::Number(started_at as f64));
-        m.insert("elapsed_secs".into(), Value::Number(elapsed as f64));
+        m.insert("current_version".into(), Value::String(self.installed_version()));
         m.insert("target_version".into(), Value::String(target_version.into()));
         m.insert("updated_at".into(), Value::Number(now as f64));
+        m.insert("last_activity_at".into(), Value::Number(now as f64));
         m.insert("logs".into(), Value::Array(logs));
         let _ = atomic_write_file(
             &self.progress_path(),
             Value::Object(m).to_json_string().as_bytes(),
             Some(0o644),
         );
+        let level = if stage_key.eq_ignore_ascii_case("failed") || stage_key.eq_ignore_ascii_case("error") {
+            "ERROR"
+        } else if !active && stage_key == "completing_installation" {
+            "SUCCESS"
+        } else {
+            "INFO"
+        };
+        self.append_tx_log(&task_id, level, stage_key, &clean_msg);
         let t_state = if !active && (stage_key == "failed" || stage_key == "recovery_required") {
             "failed"
         } else if !active {
@@ -545,6 +782,7 @@ impl Updater {
     }
 
     pub fn status_json(&self) -> Value {
+        self.reconcile_stale_progress();
         let cfg = UpdateConfig::load(&self.config_path);
         let st = fs::read_to_string(self.state_dir.join("status.json"))
             .ok()
@@ -586,6 +824,7 @@ impl Updater {
             ("last_state", st),
             ("check_meta", meta),
             ("progress", prog),
+            ("tx_logs", Value::Array(self.read_tx_logs(None, 200))),
             ("available_channels", avail_channels),
             ("version_reconciliation", self.version_reconciliation()),
             ("signature_policy", self.signature_policy_json(tm.as_ref())),

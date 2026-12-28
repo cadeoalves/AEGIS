@@ -1417,6 +1417,43 @@ fn route_api(
             ("200 OK", Value::Object(m))
         }
 
+        ("GET", "/api/v1/updates/logs") => {
+            if let Err(e) = require_auth(st, req, false) {
+                return e;
+            }
+            let u = crate::updater::Updater::default_system();
+            u.reconcile_stale_progress();
+            let tx_id = req.path.split_once('?').and_then(|(_, q)| {
+                q.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == "tx_id").map(|(_, v)| v.to_string()))
+            });
+            let prog = Value::Object(u.read_json_obj(&u.progress_path()));
+            let logs = u.read_tx_logs(tx_id.as_deref(), 400);
+            ("200 OK", obj(vec![
+                ("tx_id", Value::String(tx_id.or_else(|| prog.get_str("tx_id").map(str::to_string)).unwrap_or_default())),
+                ("progress", prog),
+                ("logs", Value::Array(logs)),
+            ]))
+        }
+
+        ("POST", "/api/v1/updates/cancel") => {
+            let sess = match require_auth(st, req, true) { Ok(s) => s, Err(e) => return e };
+            if !sess.role.can_manage_users() {
+                return ("403 Forbidden", obj(vec![("error", Value::String("Administrator role required".into()))]));
+            }
+            let u = crate::updater::Updater::default_system();
+            let prog = u.read_json_obj(&u.progress_path());
+            let tx_id = prog.get("tx_id").or_else(|| prog.get("task_id")).and_then(|v| v.as_str()).unwrap_or("tx-manual").to_string();
+            if let Some(pid) = prog.get("worker_pid").and_then(|v| v.as_f64()) {
+                let p = pid as u32;
+                if p > 1 {
+                    let _ = Command::new("kill").args(["-TERM", &p.to_string()]).output();
+                }
+            }
+            u.finish_transaction(&tx_id, false, crate::updater::UpdateState::Cancelled, "Cancelled by administrator");
+            st.audit.record(cid, &sess.username, sess.role.as_str(), "update_cancel", &tx_id, "ok", "cancelled");
+            ("200 OK", obj(vec![("ok", Value::Bool(true)), ("tx_id", Value::String(tx_id))]))
+        }
+
         ("POST", "/api/v1/updates/channel") => {
             let sess = match require_auth(st, req, true) {
                 Ok(s) => s,
@@ -5367,6 +5404,221 @@ fn route_api(
                 ("initrd_present", Value::Bool(initrd_ok)),
                 ("kernel_info", k),
             ]))
+        }
+        ("GET", "/api/v1/system/kernel/list") => {
+            if let Err(e) = require_auth(st, req, false) { return e; }
+            let pkg_sock = std::path::PathBuf::from("/run/aegis/pkg-agent.sock");
+            if !pkg_sock.exists() {
+                return ("503 Service Unavailable", obj(vec![("error", Value::String("aegis-pkg daemon unavailable".into()))]));
+            }
+            match crate::ipc::call_agent(&pkg_sock, &obj(vec![
+                ("op", Value::String("kernel_ctl".into())),
+                ("action", Value::String("list".into())),
+                ("correlation_id", Value::String(cid.into())),
+            ])) {
+                Ok(r) => ("200 OK", r),
+                Err(e) => classify_pkg_err(&e),
+            }
+        }
+        ("POST", "/api/v1/system/kernel/install") | ("POST", "/api/v1/system/kernel/remove") => {
+            let sess = match require_auth(st, req, true) { Ok(s) => s, Err(e) => return e };
+            if !sess.role.can_manage_users() {
+                return ("403 Forbidden", obj(vec![("error", Value::String("Administrator role required".into()))]));
+            }
+            let Ok(b) = parse_body_json(req) else {
+                return ("400 Bad Request", obj(vec![("error", Value::String("invalid JSON".into()))]));
+            };
+            let kv = b.get_str("kernel_version").unwrap_or("").trim().to_string();
+            let act = if req.path.ends_with("/install") { "install" } else { "remove" };
+            let pkg_sock = std::path::PathBuf::from("/run/aegis/pkg-agent.sock");
+            if !pkg_sock.exists() {
+                return ("503 Service Unavailable", obj(vec![("error", Value::String("aegis-pkg daemon unavailable".into()))]));
+            }
+            match crate::ipc::call_agent_timeout(&pkg_sock, &obj(vec![
+                ("op", Value::String("kernel_ctl".into())),
+                ("action", Value::String(act.into())),
+                ("kernel_version", Value::String(kv.clone())),
+                ("correlation_id", Value::String(cid.into())),
+            ]), 180) {
+                Ok(r) => {
+                    st.audit.record(cid, &sess.username, sess.role.as_str(), "kernel_ctl", &kv, "ok", act);
+                    ("200 OK", r)
+                }
+                Err(e) => classify_pkg_err(&e),
+            }
+        }
+        ("GET", "/api/v1/system/apt/upgradable") => {
+            if let Err(e) = require_auth(st, req, false) { return e; }
+            let pkg_sock = std::path::PathBuf::from("/run/aegis/pkg-agent.sock");
+            if !pkg_sock.exists() {
+                return ("503 Service Unavailable", obj(vec![("error", Value::String("aegis-pkg daemon unavailable".into()))]));
+            }
+            match crate::ipc::call_agent(&pkg_sock, &obj(vec![
+                ("op", Value::String("apt_ctl".into())),
+                ("action", Value::String("upgradable".into())),
+                ("correlation_id", Value::String(cid.into())),
+            ])) {
+                Ok(r) => ("200 OK", r),
+                Err(e) => classify_pkg_err(&e),
+            }
+        }
+        ("GET", "/api/v1/system/apt/history") => {
+            if let Err(e) = require_auth(st, req, false) { return e; }
+            let pkg_sock = std::path::PathBuf::from("/run/aegis/pkg-agent.sock");
+            if !pkg_sock.exists() {
+                return ("503 Service Unavailable", obj(vec![("error", Value::String("aegis-pkg daemon unavailable".into()))]));
+            }
+            match crate::ipc::call_agent(&pkg_sock, &obj(vec![
+                ("op", Value::String("apt_ctl".into())),
+                ("action", Value::String("history".into())),
+                ("correlation_id", Value::String(cid.into())),
+            ])) {
+                Ok(r) => ("200 OK", r),
+                Err(e) => classify_pkg_err(&e),
+            }
+        }
+        ("GET", "/api/v1/system/apt/search") => {
+            if let Err(e) = require_auth(st, req, false) { return e; }
+            let q = req.path.split_once('?').and_then(|(_, qs)| {
+                qs.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == "q").map(|(_, v)| v.to_string()))
+            }).unwrap_or_default();
+            let pkg_sock = std::path::PathBuf::from("/run/aegis/pkg-agent.sock");
+            if !pkg_sock.exists() {
+                return ("503 Service Unavailable", obj(vec![("error", Value::String("aegis-pkg daemon unavailable".into()))]));
+            }
+            match crate::ipc::call_agent(&pkg_sock, &obj(vec![
+                ("op", Value::String("apt_ctl".into())),
+                ("action", Value::String("search".into())),
+                ("query", Value::String(q)),
+                ("correlation_id", Value::String(cid.into())),
+            ])) {
+                Ok(r) => ("200 OK", r),
+                Err(e) => classify_pkg_err(&e),
+            }
+        }
+        ("POST", "/api/v1/system/apt/refresh") => {
+            let sess = match require_auth(st, req, true) { Ok(s) => s, Err(e) => return e };
+            if !sess.role.can_manage_users() {
+                return ("403 Forbidden", obj(vec![("error", Value::String("Administrator role required".into()))]));
+            }
+            let pkg_sock = std::path::PathBuf::from("/run/aegis/pkg-agent.sock");
+            if !pkg_sock.exists() {
+                return ("503 Service Unavailable", obj(vec![("error", Value::String("aegis-pkg daemon unavailable".into()))]));
+            }
+            match crate::ipc::call_agent_timeout(&pkg_sock, &obj(vec![
+                ("op", Value::String("apt_ctl".into())),
+                ("action", Value::String("refresh".into())),
+                ("correlation_id", Value::String(cid.into())),
+            ]), 120) {
+                Ok(r) => {
+                    st.audit.record(cid, &sess.username, sess.role.as_str(), "apt_refresh", "apt", "ok", "refreshed");
+                    ("200 OK", r)
+                }
+                Err(e) => classify_pkg_err(&e),
+            }
+        }
+        ("POST", "/api/v1/system/apt/hold") => {
+            let sess = match require_auth(st, req, true) { Ok(s) => s, Err(e) => return e };
+            if !sess.role.can_manage_users() {
+                return ("403 Forbidden", obj(vec![("error", Value::String("Administrator role required".into()))]));
+            }
+            let Ok(b) = parse_body_json(req) else {
+                return ("400 Bad Request", obj(vec![("error", Value::String("invalid JSON".into()))]));
+            };
+            let pkg = b.get_str("package").unwrap_or("").trim().to_string();
+            let act = if b.get_bool("hold").unwrap_or(true) { "hold" } else { "unhold" };
+            let pkg_sock = std::path::PathBuf::from("/run/aegis/pkg-agent.sock");
+            if !pkg_sock.exists() {
+                return ("503 Service Unavailable", obj(vec![("error", Value::String("aegis-pkg daemon unavailable".into()))]));
+            }
+            match crate::ipc::call_agent(&pkg_sock, &obj(vec![
+                ("op", Value::String("apt_ctl".into())),
+                ("action", Value::String(act.into())),
+                ("package", Value::String(pkg.clone())),
+                ("correlation_id", Value::String(cid.into())),
+            ])) {
+                Ok(r) => {
+                    st.audit.record(cid, &sess.username, sess.role.as_str(), "apt_hold", &pkg, "ok", act);
+                    ("200 OK", r)
+                }
+                Err(e) => classify_pkg_err(&e),
+            }
+        }
+        ("POST", "/api/v1/system/apt/simulate") | ("POST", "/api/v1/system/apt/upgrade") => {
+            let sess = match require_auth(st, req, true) { Ok(s) => s, Err(e) => return e };
+            if !sess.role.can_manage_users() {
+                return ("403 Forbidden", obj(vec![("error", Value::String("Administrator role required".into()))]));
+            }
+            let Ok(b) = parse_body_json(req) else {
+                return ("400 Bad Request", obj(vec![("error", Value::String("invalid JSON".into()))]));
+            };
+            let mode = b.get_str("mode").unwrap_or("standard").trim().to_string();
+            let download_only = b.get_bool("download_only").unwrap_or(false);
+            let act = if req.path.ends_with("/simulate") {
+                "simulate_mode"
+            } else if download_only {
+                "download_only"
+            } else {
+                "upgrade_mode"
+            };
+            let pkgs = b.get("packages").cloned().unwrap_or(Value::Array(vec![]));
+            let pkg_sock = std::path::PathBuf::from("/run/aegis/pkg-agent.sock");
+            if !pkg_sock.exists() {
+                return ("503 Service Unavailable", obj(vec![("error", Value::String("aegis-pkg daemon unavailable".into()))]));
+            }
+            match crate::ipc::call_agent_timeout(&pkg_sock, &obj(vec![
+                ("op", Value::String("apt_ctl".into())),
+                ("action", Value::String(act.into())),
+                ("mode", Value::String(mode.clone())),
+                ("packages", pkgs),
+                ("correlation_id", Value::String(cid.into())),
+            ]), 240) {
+                Ok(r) => {
+                    st.audit.record(cid, &sess.username, sess.role.as_str(), "apt_upgrade", &mode, "ok", act);
+                    ("200 OK", r)
+                }
+                Err(e) => classify_pkg_err(&e),
+            }
+        }
+        ("GET", "/api/v1/system/repos") => {
+            if let Err(e) = require_auth(st, req, false) { return e; }
+            let pkg_sock = std::path::PathBuf::from("/run/aegis/pkg-agent.sock");
+            if !pkg_sock.exists() {
+                return ("503 Service Unavailable", obj(vec![("error", Value::String("aegis-pkg daemon unavailable".into()))]));
+            }
+            match crate::ipc::call_agent(&pkg_sock, &obj(vec![
+                ("op", Value::String("repo_ctl".into())),
+                ("action", Value::String("list".into())),
+                ("correlation_id", Value::String(cid.into())),
+            ])) {
+                Ok(r) => ("200 OK", r),
+                Err(e) => classify_pkg_err(&e),
+            }
+        }
+        ("POST", "/api/v1/system/repos/toggle") | ("POST", "/api/v1/system/repos/add") => {
+            let sess = match require_auth(st, req, true) { Ok(s) => s, Err(e) => return e };
+            if !sess.role.can_manage_users() {
+                return ("403 Forbidden", obj(vec![("error", Value::String("Administrator role required".into()))]));
+            }
+            let Ok(b) = parse_body_json(req) else {
+                return ("400 Bad Request", obj(vec![("error", Value::String("invalid JSON".into()))]));
+            };
+            let act = if req.path.ends_with("/toggle") { "toggle" } else { "add" };
+            let pkg_sock = std::path::PathBuf::from("/run/aegis/pkg-agent.sock");
+            if !pkg_sock.exists() {
+                return ("503 Service Unavailable", obj(vec![("error", Value::String("aegis-pkg daemon unavailable".into()))]));
+            }
+            let mut req_obj = b.as_object().cloned().unwrap_or_default();
+            req_obj.insert("op".into(), Value::String("repo_ctl".into()));
+            req_obj.insert("action".into(), Value::String(act.into()));
+            req_obj.insert("correlation_id".into(), Value::String(cid.into()));
+            match crate::ipc::call_agent(&pkg_sock, &Value::Object(req_obj)) {
+                Ok(r) => {
+                    st.audit.record(cid, &sess.username, sess.role.as_str(), "repo_ctl", act, "ok", "updated");
+                    ("200 OK", r)
+                }
+                Err(e) => classify_pkg_err(&e),
+            }
         }
         ("GET", "/api/v1/system/hardware") => {
             if let Err(e) = require_auth(st, req, false) { return e; }

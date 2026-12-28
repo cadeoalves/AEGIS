@@ -37,15 +37,47 @@ const schedTime = ref('')
 const updReconnecting = ref(false)
 let updTimer: number | null = null
 
+const conSearch = ref('')
+const conLevel = ref('ALL')
+const conAutoScroll = ref(true)
+const conExpanded = ref(false)
+const conFullscreen = ref(false)
+const consoleBodyRef = ref<HTMLElement | null>(null)
+const txLogs = ref<any[]>([])
+
+const aptUpgradable = ref<any[]>([])
+const aptSearchQ = ref('')
+const aptSearchRes = ref<any[]>([])
+const aptSimOutput = ref('')
+const aptHistory = ref<string[]>([])
+const kernList = ref<any>(null)
+const aptRepos = ref<any[]>([])
+const newRepo = reactive({ uri: '', suite: 'trixie', components: 'main', signed_by: '/usr/share/keyrings/debian-archive-keyring.gpg' })
+
+const filteredTxLogs = computed(() => {
+  const list = txLogs.value.length ? txLogs.value : (data.value?.tx_logs || [])
+  return list.filter((entry: any) => {
+    const lvl = (entry?.level || 'INFO').toUpperCase()
+    if (conLevel.value !== 'ALL' && lvl !== conLevel.value) return false
+    if (conSearch.value.trim()) {
+      const q = conSearch.value.trim().toLowerCase()
+      const hay = `${entry?.phase || ''} ${entry?.message || ''} ${lvl}`.toLowerCase()
+      if (!hay.includes(q)) return false
+    }
+    return true
+  })
+})
+
 const updTabs = computed(() => [
   { id: 'overview', label: t('vw_system.upd_tab_overview') },
-  { id: 'available', label: t('vw_system.upd_tab_available') },
-  { id: 'notes', label: t('vw_system.upd_tab_notes') },
+  { id: 'aegis', label: t('vw_system.upd_tab_aegis') },
+  { id: 'debian', label: t('vw_system.upd_tab_debian') },
+  { id: 'security', label: t('vw_system.upd_tab_security') },
+  { id: 'kernel', label: t('vw_system.upd_tab_kernel') },
+  { id: 'repos', label: t('vw_system.upd_tab_repos') },
   { id: 'plan', label: t('vw_system.upd_tab_plan') },
-  { id: 'channels', label: t('vw_system.upd_tab_channels') },
-  { id: 'settings', label: t('vw_system.upd_tab_settings') },
-  { id: 'history', label: t('vw_system.upd_tab_history') },
   { id: 'schedule', label: t('vw_system.upd_tab_schedule') },
+  { id: 'history', label: t('vw_system.upd_tab_history') },
   { id: 'offline', label: t('vw_system.upd_tab_offline') },
   { id: 'recovery', label: t('vw_system.upd_tab_recovery') },
   { id: 'diagnostics', label: t('vw_system.upd_tab_diagnostics') },
@@ -85,7 +117,13 @@ function startUpdPoll() {
     try {
       const st = await apiPoll('/api/v1/updates/status')
       updReconnecting.value = false
-      if (props.moduleId === 'updates') data.value = st
+      if (props.moduleId === 'updates') {
+        data.value = st
+        txLogs.value = st?.tx_logs || []
+        if (conAutoScroll.value && consoleBodyRef.value) {
+          consoleBodyRef.value.scrollTop = consoleBodyRef.value.scrollHeight
+        }
+      }
       if (!st?.progress?.active) {
         stopUpdPoll()
         updBusy.value = false
@@ -236,10 +274,136 @@ async function checkUpdates() {
   try {
     updResult.value = await api('/api/v1/updates/check', 'POST', {})
     updNotes.value = await api('/api/v1/updates/release-notes').catch(() => null)
+    updImpact.value = await api('/api/v1/updates/impact').catch(() => null)
     notify(updResult.value.update_available ? t('vw_system.update_available_msg') : t('vw_system.system_up_to_date'), 'ok')
     await load()
   } catch (e: any) { notify(e.message, 'err') }
   finally { updBusy.value = false }
+}
+
+async function cancelUpdateTx() {
+  try {
+    await api('/api/v1/updates/cancel', 'POST', {})
+    stopUpdPoll()
+    await load()
+    notify('OK', 'ok')
+  } catch (e: any) { notify(e.message, 'err') }
+}
+
+function copyTxLogs() {
+  const txt = filteredTxLogs.value.map((l: any) => `[${new Date((l.ts || 0) * 1000).toISOString()}] [${l.level}] [${l.phase}] ${l.message}`).join('\n')
+  navigator.clipboard?.writeText(txt).then(() => notify('OK', 'ok')).catch(() => {})
+}
+
+function exportTxLogs() {
+  const txt = filteredTxLogs.value.map((l: any) => `[${new Date((l.ts || 0) * 1000).toISOString()}] [${l.level}] [${l.phase}] ${l.message}`).join('\n')
+  const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `aegis-update-${data.value?.progress?.tx_id || 'tx'}.log`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+async function loadAptUpgradable() {
+  try {
+    const r = await api('/api/v1/system/apt/upgradable')
+    aptUpgradable.value = r?.upgradable || []
+  } catch (e: any) { notify(e.message, 'err') }
+}
+
+async function refreshApt() {
+  updBusy.value = true
+  try {
+    await api('/api/v1/system/apt/refresh', 'POST', {})
+    await loadAptUpgradable()
+    notify('OK', 'ok')
+  } catch (e: any) { notify(e.message, 'err') }
+  finally { updBusy.value = false }
+}
+
+async function searchApt() {
+  if (!aptSearchQ.value.trim()) return
+  try {
+    const r = await api(`/api/v1/system/apt/search?q=${encodeURIComponent(aptSearchQ.value.trim())}`)
+    aptSearchRes.value = r?.results || []
+  } catch (e: any) { notify(e.message, 'err') }
+}
+
+async function toggleHold(pkg: string, hold: boolean) {
+  try {
+    await api('/api/v1/system/apt/hold', 'POST', { package: pkg, hold })
+    await loadAptUpgradable()
+    notify('OK', 'ok')
+  } catch (e: any) { notify(e.message, 'err') }
+}
+
+async function simulateApt(mode: string) {
+  updBusy.value = true
+  try {
+    const r = await api('/api/v1/system/apt/simulate', 'POST', { mode })
+    aptSimOutput.value = r?.output || ''
+  } catch (e: any) { notify(e.message, 'err') }
+  finally { updBusy.value = false }
+}
+
+async function runAptUpgrade(mode: string, download_only = false) {
+  updBusy.value = true
+  try {
+    const r = await api('/api/v1/system/apt/upgrade', 'POST', { mode, download_only })
+    aptSimOutput.value = r?.output || ''
+    await loadAptUpgradable()
+    notify('OK', 'ok')
+  } catch (e: any) { notify(e.message, 'err') }
+  finally { updBusy.value = false }
+}
+
+async function loadKernels() {
+  try { kernList.value = await api('/api/v1/system/kernel/list') } catch (e: any) { notify(e.message, 'err') }
+}
+
+async function installKernel(pkg: string) {
+  updBusy.value = true
+  try {
+    await api('/api/v1/system/kernel/install', 'POST', { kernel_version: pkg })
+    await loadKernels()
+    notify('OK', 'ok')
+  } catch (e: any) { notify(e.message, 'err') }
+  finally { updBusy.value = false }
+}
+
+async function removeKernel(pkg: string) {
+  updBusy.value = true
+  try {
+    await api('/api/v1/system/kernel/remove', 'POST', { kernel_version: pkg })
+    await loadKernels()
+    notify('OK', 'ok')
+  } catch (e: any) { notify(e.message, 'err') }
+  finally { updBusy.value = false }
+}
+
+async function loadRepos() {
+  try {
+    const r = await api('/api/v1/system/repos')
+    aptRepos.value = r?.repositories || []
+  } catch (e: any) { notify(e.message, 'err') }
+}
+
+async function toggleRepo(file: string, enabled: boolean) {
+  try {
+    await api('/api/v1/system/repos/toggle', 'POST', { file, enabled })
+    await loadRepos()
+    notify('OK', 'ok')
+  } catch (e: any) { notify(e.message, 'err') }
+}
+
+async function addRepo() {
+  try {
+    await api('/api/v1/system/repos/add', 'POST', { ...newRepo })
+    await loadRepos()
+    notify('OK', 'ok')
+  } catch (e: any) { notify(e.message, 'err') }
 }
 
 async function downloadUpdate() {
@@ -431,14 +595,53 @@ onUnmounted(stopUpdPoll)
         <div class="grid g-3 mb-2" style="font-size:12px">
           <div><strong>{{ t('vw_system.upd_prog_stage') }}:</strong> <span class="mono">{{ t(`vw_system.upd_st_${data?.progress?.stage_key || 'checking_compatibility'}`) }}</span></div>
           <div><strong>{{ t('vw_system.upd_prog_bytes') }}:</strong> <span class="mono">{{ fmtBytes(data?.progress?.bytes_downloaded) }} / {{ fmtBytes(data?.progress?.bytes_total) }}</span></div>
-          <div><strong>{{ t('vw_system.upd_prog_elapsed') }}:</strong> <span class="mono">{{ data?.progress?.elapsed_secs ?? 0 }}s</span></div>
+          <div><strong>{{ t('vw_system.upd_speed') }}:</strong> <span class="mono">{{ fmtBytes(data?.progress?.speed_bps || 0) }}/s</span> <span v-if="data?.progress?.eta_secs !== null && data?.progress?.eta_secs !== undefined" class="mono">({{ t('vw_system.upd_eta') }} {{ data.progress.eta_secs }}s)</span></div>
         </div>
         <div class="grid g-4 mb-2" style="gap:4px">
           <div v-for="(stKey, idx) in updStages" :key="stKey" class="mono" style="font-size:11px;padding:3px 6px;border-radius:4px" :style="{ background: (data?.progress?.stage_index || 0) >= idx + 1 ? 'rgba(37,99,235,0.12)' : 'transparent', fontWeight: (data?.progress?.stage_index || 0) === idx + 1 ? '700' : '400' }">
             {{ t(`vw_system.upd_st_${stKey}`) }}
           </div>
         </div>
-        <div v-if="(data?.progress?.logs || []).length" class="raw-code" style="max-height:140px;overflow:auto;font-size:11px">{{ (data.progress.logs || []).join('\n') }}</div>
+        <div v-if="data?.progress?.error_details" class="notice err mb-2">{{ data.progress.error_details }}</div>
+        <div v-if="data?.progress?.active" class="mb-2">
+          <button class="btn btn-sm btn-danger" @click="cancelUpdateTx">{{ t('vw_system.upd_con_cancel') }}</button>
+        </div>
+      </div>
+
+      <!-- MACOS DARK GRAPHITE LIVE UPDATE CONSOLE -->
+      <div v-if="filteredTxLogs.length || (data?.tx_logs || []).length || data?.progress?.active" class="mb-2" :style="conFullscreen ? 'position:fixed;inset:16px;z-index:1100;display:flex;flex-direction:column;border-radius:10px;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,0.6)' : 'border-radius:10px;overflow:hidden;border:1px solid #30343c'">
+        <div style="background:#1c1e22;color:#e5e7eb;padding:8px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border-bottom:1px solid #2d3139">
+          <div class="flex" style="align-items:center;gap:8px">
+            <span style="width:10px;height:10px;border-radius:50%;background:#ef4444;display:inline-block"></span>
+            <span style="width:10px;height:10px;border-radius:50%;background:#f59e0b;display:inline-block"></span>
+            <span style="width:10px;height:10px;border-radius:50%;background:#22c55e;display:inline-block"></span>
+            <span class="mono" style="font-size:12px;font-weight:600;margin-left:4px">{{ t('vw_system.upd_con_title') }}</span>
+            <span class="mono" style="font-size:11px;color:#9ca3af">{{ data?.progress?.tx_id || 'idle' }}</span>
+          </div>
+          <div class="flex" style="gap:6px;align-items:center;flex-wrap:wrap">
+            <input v-model="conSearch" :placeholder="t('vw_system.upd_con_search')" style="background:#262930;border:1px solid #3b404a;color:#e5e7eb;padding:3px 8px;border-radius:6px;font-size:11px;width:140px" />
+            <select v-model="conLevel" style="background:#262930;border:1px solid #3b404a;color:#e5e7eb;padding:3px 6px;border-radius:6px;font-size:11px">
+              <option value="ALL">ALL</option>
+              <option value="INFO">INFO</option>
+              <option value="SUCCESS">SUCCESS</option>
+              <option value="WARNING">WARNING</option>
+              <option value="ERROR">ERROR</option>
+            </select>
+            <button class="btn btn-sm" style="background:#262930;color:#e5e7eb;border:1px solid #3b404a" @click="conAutoScroll = !conAutoScroll">{{ conAutoScroll ? t('vw_system.upd_con_pause') : t('vw_system.upd_con_autoscroll') }}</button>
+            <button class="btn btn-sm" style="background:#262930;color:#e5e7eb;border:1px solid #3b404a" @click="copyTxLogs">{{ t('vw_system.upd_con_copy') }}</button>
+            <button class="btn btn-sm" style="background:#262930;color:#e5e7eb;border:1px solid #3b404a" @click="exportTxLogs">{{ t('vw_system.upd_con_export') }}</button>
+            <button class="btn btn-sm" style="background:#262930;color:#e5e7eb;border:1px solid #3b404a" @click="conExpanded = !conExpanded">{{ conExpanded ? t('vw_system.upd_con_collapse') : t('vw_system.upd_con_expand') }}</button>
+            <button class="btn btn-sm" style="background:#262930;color:#e5e7eb;border:1px solid #3b404a" @click="conFullscreen = !conFullscreen">{{ t('vw_system.upd_con_fullscreen') }}</button>
+          </div>
+        </div>
+        <div ref="consoleBodyRef" class="mono" :style="{ background: '#141619', color: '#d1d5db', padding: '10px 12px', fontSize: '12px', lineHeight: '1.5', overflow: 'auto', height: conFullscreen ? '100%' : conExpanded ? '340px' : '160px' }">
+          <div v-for="(entry, i) in filteredTxLogs" :key="i" style="white-space:pre-wrap;word-break:break-word">
+            <span style="color:#6b7280">[{{ new Date((entry.ts || 0) * 1000).toISOString().replace('T',' ').slice(0,19) }}]</span>
+            <span :style="{ color: entry.level === 'ERROR' ? '#f87171' : entry.level === 'WARNING' ? '#fbbf24' : entry.level === 'SUCCESS' ? '#4ade80' : '#60a5fa', fontWeight: 600 }"> [{{ entry.level }}]</span>
+            <span style="color:#a78bfa"> [{{ entry.phase }}]</span>
+            <span> {{ entry.message }}</span>
+          </div>
+        </div>
       </div>
 
       <TabBar v-model="updTab" :tabs="updTabs" />
@@ -474,16 +677,90 @@ onUnmounted(stopUpdPoll)
         </div>
       </div>
 
-      <div v-else-if="updTab === 'available'">
-        <div class="flex mb-2" style="gap:8px">
+      <div v-else-if="updTab === 'aegis'">
+        <div class="flex mb-2" style="gap:8px;flex-wrap:wrap">
+          <button class="btn btn-primary" :disabled="updBusy" @click="checkUpdates">{{ t('vw_system.check_updates_btn') }}</button>
           <button class="btn btn-sec" :disabled="updBusy || !(updResult?.update_available || data?.state === 'AVAILABLE')" @click="downloadUpdate">{{ t('vw_system.upd_download_btn') }}</button>
           <button class="btn btn-sec" :disabled="!(updResult?.update_available || data?.state === 'AVAILABLE')" @click="updTab = 'plan'">{{ t('vw_system.upd_tab_plan') }}</button>
-          <button class="btn btn-primary" :disabled="updBusy || !(updResult?.update_available || data?.state === 'AVAILABLE')" @click="openConfirmModal">{{ t('vw_system.upd_install_btn') }}</button>
         </div>
-        <div v-if="!(updResult?.update_available || data?.state === 'AVAILABLE')" class="notice ok">{{ t('vw_system.no_pending_updates') }} — {{ t('vw_system.upd_install_disabled_reason') }}</div>
-        <div v-else class="notice info">
+        <div v-if="!(updResult?.update_available || data?.state === 'AVAILABLE')" class="notice ok mb-2">{{ t('vw_system.no_pending_updates') }} — {{ t('vw_system.upd_install_disabled_reason') }}</div>
+        <div v-else class="notice info mb-2">
           <strong>{{ data?.target_version || updResult?.latest_version }}</strong> ({{ data?.config?.channel }}) · {{ fmtBytes(data?.check_meta?.target_size_bytes || 0) }}
         </div>
+        <div class="grid g-3 mb-2">
+          <div v-for="ch in (data?.channels || ['stable','rc','beta'])" :key="ch" class="card" style="padding:12px">
+            <div class="card-hdr"><strong class="mono">{{ ch }}</strong><StatusPill :label="data?.config?.channel === ch ? t('vw_system.upd_active_ch') : t('vw_system.upd_avail_lbl')" :tone="data?.config?.channel === ch ? 'ok' : 'muted'" /></div>
+            <button class="btn btn-sm btn-sec" :disabled="data?.config?.channel === ch" @click="changeChannel(ch)">{{ t('vw_system.upd_switch_ch') }}</button>
+          </div>
+        </div>
+        <div class="grid g-2">
+          <div class="field"><label>{{ t('vw_system.upd_provider') }}</label><select v-model="updSettings.provider" class="input"><option value="github">GitHub</option><option value="onprem">On-Premises</option><option value="custom">HTTPS</option></select></div>
+          <div class="field"><label>{{ t('vw_system.upd_github_repo') }}</label><input v-model="updSettings.github_repo" class="input mono" /></div>
+          <div class="field"><label>{{ t('vw_system.upd_server_url') }}</label><input v-model="updSettings.server_url" class="input mono" /></div>
+          <div class="field"><label>{{ t('vw_system.upd_interval_min') }}</label><input v-model.number="updSettings.check_interval_minutes" type="number" class="input" /></div>
+        </div>
+        <button class="btn btn-primary mt-2" @click="saveUpdateSettings">{{ t('vw_system.upd_save_settings') }}</button>
+      </div>
+
+      <div v-else-if="updTab === 'debian' || updTab === 'security'">
+        <div class="flex mb-2" style="gap:8px;flex-wrap:wrap">
+          <button class="btn btn-primary" :disabled="updBusy" @click="refreshApt">{{ t('vw_system.apt_refresh') }}</button>
+          <button class="btn btn-sec" :disabled="updBusy" @click="loadAptUpgradable">{{ t('vw_system.refresh_btn') }}</button>
+          <button class="btn btn-sec" :disabled="updBusy" @click="simulateApt(updTab === 'security' ? 'security' : 'standard')">{{ updTab === 'security' ? t('vw_system.apt_sim_sec') : t('vw_system.apt_sim_std') }}</button>
+          <button v-if="updTab === 'debian'" class="btn btn-sec" :disabled="updBusy" @click="simulateApt('full')">{{ t('vw_system.apt_sim_full') }}</button>
+          <button class="btn btn-sec" :disabled="updBusy" @click="runAptUpgrade(updTab === 'security' ? 'security' : 'standard', true)">{{ t('vw_system.apt_dl_only') }}</button>
+          <button class="btn btn-primary" :disabled="updBusy" @click="runAptUpgrade(updTab === 'security' ? 'security' : 'standard', false)">{{ updTab === 'security' ? t('vw_system.apt_upg_sec') : t('vw_system.apt_upg_std') }}</button>
+        </div>
+        <div v-if="updTab === 'debian'" class="flex mb-2" style="gap:6px">
+          <input v-model="aptSearchQ" :placeholder="t('vw_system.apt_search_ph')" class="input" @keyup.enter="searchApt" />
+          <button class="btn btn-sec" @click="searchApt">{{ t('vw_system.refresh_btn') }}</button>
+        </div>
+        <div v-if="aptSimOutput" class="raw-code mb-2" style="max-height:180px;overflow:auto">{{ aptSimOutput }}</div>
+        <div class="tbl-wrap mb-2"><table class="tbl"><thead><tr><th>Package</th><th>Installed</th><th>Candidate</th><th>Origin</th><th>Status</th><th></th></tr></thead><tbody>
+          <tr v-for="p in aptUpgradable.filter((x: any) => updTab !== 'security' || x.security)" :key="p.package">
+            <td class="mono">{{ p.package }}</td>
+            <td class="mono">{{ p.installed_version }}</td>
+            <td class="mono">{{ p.candidate_version }}</td>
+            <td class="mono">{{ p.origin }}</td>
+            <td><StatusPill :label="p.security ? 'SECURITY' : p.held ? 'HELD' : 'UPGRADABLE'" :tone="p.security ? 'warn' : p.held ? 'muted' : 'info'" /></td>
+            <td><button class="btn btn-sm btn-sec" @click="toggleHold(p.package, !p.held)">{{ p.held ? t('vw_system.apt_unhold') : t('vw_system.apt_hold') }}</button></td>
+          </tr>
+        </tbody></table></div>
+      </div>
+
+      <div v-else-if="updTab === 'kernel'">
+        <div class="flex mb-2" style="gap:8px">
+          <button class="btn btn-primary" @click="loadKernels">{{ t('vw_system.refresh_btn') }}</button>
+          <button class="btn btn-sec" @click="installKernel('linux-image-amd64')">{{ t('vw_system.kern_install') }}</button>
+        </div>
+        <div v-if="kernList" class="tbl-wrap"><table class="tbl"><thead><tr><th>Kernel</th><th>Package</th><th>Initramfs</th><th>Status</th><th></th></tr></thead><tbody>
+          <tr v-for="k in (kernList.installed_kernels || [])" :key="k.version">
+            <td class="mono">{{ k.version }}</td>
+            <td class="mono">{{ k.package }}</td>
+            <td><StatusPill :label="k.initramfs_present ? 'OK' : 'MISSING'" :tone="k.initramfs_present ? 'ok' : 'err'" /></td>
+            <td><StatusPill :label="k.running ? 'RUNNING' : 'RECOVERY'" :tone="k.running ? 'ok' : 'info'" /></td>
+            <td><button class="btn btn-sm btn-danger" :disabled="k.running" @click="removeKernel(k.package)">{{ t('vw_system.kern_remove') }}</button></td>
+          </tr>
+        </tbody></table></div>
+      </div>
+
+      <div v-else-if="updTab === 'repos'">
+        <button class="btn btn-primary mb-2" @click="loadRepos">{{ t('vw_system.refresh_btn') }}</button>
+        <div class="tbl-wrap mb-2"><table class="tbl"><thead><tr><th>File</th><th>URI</th><th>Status</th><th></th></tr></thead><tbody>
+          <tr v-for="(r, idx) in aptRepos" :key="idx">
+            <td class="mono">{{ r.file }}</td>
+            <td class="mono">{{ r.uri || r.raw }}</td>
+            <td><StatusPill :label="r.enabled ? 'ENABLED' : 'DISABLED'" :tone="r.enabled ? 'ok' : 'muted'" /></td>
+            <td><button class="btn btn-sm btn-sec" @click="toggleRepo(r.file, !r.enabled)">{{ t('vw_system.repo_toggle') }}</button></td>
+          </tr>
+        </tbody></table></div>
+        <div class="grid g-4 mb-2">
+          <input v-model="newRepo.uri" placeholder="https://deb.debian.org/debian" class="input mono" />
+          <input v-model="newRepo.suite" placeholder="trixie" class="input mono" />
+          <input v-model="newRepo.components" placeholder="main" class="input mono" />
+          <input v-model="newRepo.signed_by" placeholder="/usr/share/keyrings/..." class="input mono" />
+        </div>
+        <button class="btn btn-sec" @click="addRepo">{{ t('vw_system.repo_add') }}</button>
       </div>
 
       <div v-else-if="updTab === 'notes'">

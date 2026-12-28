@@ -376,8 +376,17 @@ def interactive_wizard(manual_mode=False):
             f"Admin: {admin_user} (password hidden) | Root Console: enabled\nUpdate Provider: GitHub (cadeoalves/AEGIS, beta)"
         )
         if dlg_yesno(ls["title"], f"{summary}\n\n{ls['confirm_wipe']}"):
-            perform_install(cfg, dry_run=False)
-            break
+            try:
+                perform_install(cfg, dry_run=False)
+                break
+            except Exception as exc:
+                err_msg = f"Installation failed: {exc}\nLog: /var/log/aegis-installer.log"
+                try:
+                    pathlib.Path("/var/log/aegis-installer.log").write_text(f"{err_msg}\n")
+                except Exception:
+                    pass
+                if not dlg_yesno(ls["title"], f"{err_msg}\n\nRetry installation wizard?"):
+                    sys.exit(1)
 
 
 def main():

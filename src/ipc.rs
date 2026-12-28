@@ -137,6 +137,15 @@ pub enum AptCtlAction {
     Install,
     Remove,
     Upgrade,
+    Refresh,
+    Upgradable,
+    Search,
+    Hold,
+    Unhold,
+    SimulateMode,
+    DownloadOnly,
+    UpgradeMode,
+    History,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,6 +153,16 @@ pub enum KernelCtlAction {
     Info,
     VerifyBoot,
     ProtectRecovery,
+    List,
+    Install,
+    Remove,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepoCtlAction {
+    List,
+    Toggle,
+    Add,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,11 +176,24 @@ pub enum PkgIpcRequest {
     AptCtl {
         action: AptCtlAction,
         package: Option<String>,
+        mode: Option<String>,
+        query: Option<String>,
+        packages: Vec<String>,
         correlation_id: String,
     },
     KernelCtl {
         action: KernelCtlAction,
         kernel_version: Option<String>,
+        correlation_id: String,
+    },
+    RepoCtl {
+        action: RepoCtlAction,
+        file: Option<String>,
+        enabled: Option<bool>,
+        uri: Option<String>,
+        suite: Option<String>,
+        components: Option<String>,
+        signed_by: Option<String>,
         correlation_id: String,
     },
 }
@@ -239,19 +271,62 @@ pub fn parse_pkg_ipc_request(req: &Value) -> Result<PkgIpcRequest, (&'static str
                 "install" => AptCtlAction::Install,
                 "remove" => AptCtlAction::Remove,
                 "upgrade" => AptCtlAction::Upgrade,
+                "refresh" => AptCtlAction::Refresh,
+                "upgradable" => AptCtlAction::Upgradable,
+                "search" => AptCtlAction::Search,
+                "hold" => AptCtlAction::Hold,
+                "unhold" => AptCtlAction::Unhold,
+                "simulate_mode" => AptCtlAction::SimulateMode,
+                "download_only" => AptCtlAction::DownloadOnly,
+                "upgrade_mode" => AptCtlAction::UpgradeMode,
+                "history" => AptCtlAction::History,
                 _ => return Err(("ERR_UNSUPPORTED_OP", format!("unsupported apt_ctl action '{act_s}'"))),
             };
             let pkg = req.get_str("package").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-            if action != AptCtlAction::List {
-                let p = pkg.as_deref().ok_or(("ERR_MISSING_PARAM", "missing required 'package' parameter".to_string()))?;
-                if !is_valid_deb_pkg_name(p) {
-                    return Err(("ERR_INVALID_PACKAGE", format!("invalid Debian package name '{p}'")));
-                }
-                if !APT_ALLOW_PKGS.contains(&p) {
-                    return Err(("ERR_PKG_UNAUTHORIZED", format!("package '{p}' is not in the signed APT allowlist")));
+            let mode = req.get_str("mode").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            let query = req.get_str("query").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            let mut pkgs = Vec::new();
+            if let Some(Value::Array(arr)) = req.get("packages") {
+                for item in arr {
+                    let p = item.as_str().unwrap_or("").trim();
+                    if !is_valid_deb_pkg_name(p) {
+                        return Err(("ERR_INVALID_PACKAGE", format!("invalid Debian package name '{p}'")));
+                    }
+                    pkgs.push(p.to_string());
                 }
             }
-            Ok(PkgIpcRequest::AptCtl { action, package: pkg, correlation_id: cid })
+            match action {
+                AptCtlAction::Simulate | AptCtlAction::Install | AptCtlAction::Remove | AptCtlAction::Upgrade => {
+                    let p = pkg.as_deref().ok_or(("ERR_MISSING_PARAM", "missing required 'package' parameter".to_string()))?;
+                    if !is_valid_deb_pkg_name(p) {
+                        return Err(("ERR_INVALID_PACKAGE", format!("invalid Debian package name '{p}'")));
+                    }
+                    if !APT_ALLOW_PKGS.contains(&p) {
+                        return Err(("ERR_PKG_UNAUTHORIZED", format!("package '{p}' is not in the signed APT allowlist")));
+                    }
+                }
+                AptCtlAction::Hold | AptCtlAction::Unhold => {
+                    let p = pkg.as_deref().ok_or(("ERR_MISSING_PARAM", "missing required 'package' parameter".to_string()))?;
+                    if !is_valid_deb_pkg_name(p) {
+                        return Err(("ERR_INVALID_PACKAGE", format!("invalid Debian package name '{p}'")));
+                    }
+                }
+                AptCtlAction::Search => {
+                    let q = query.as_deref().ok_or(("ERR_MISSING_PARAM", "missing required 'query' parameter".to_string()))?;
+                    if q.len() > 64 || !q.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'+' | b'.' | b'_')) {
+                        return Err(("ERR_INVALID_REQUEST", "invalid package search query".to_string()));
+                    }
+                }
+                AptCtlAction::SimulateMode | AptCtlAction::UpgradeMode | AptCtlAction::DownloadOnly => {
+                    if let Some(ref m) = mode {
+                        if !matches!(m.as_str(), "standard" | "security" | "full") {
+                            return Err(("ERR_INVALID_REQUEST", format!("unsupported upgrade mode '{m}'")));
+                        }
+                    }
+                }
+                AptCtlAction::List | AptCtlAction::Refresh | AptCtlAction::Upgradable | AptCtlAction::History => {}
+            }
+            Ok(PkgIpcRequest::AptCtl { action, package: pkg, mode, query, packages: pkgs, correlation_id: cid })
         }
         "kernel_ctl" => {
             let act_s = req
@@ -263,10 +338,60 @@ pub fn parse_pkg_ipc_request(req: &Value) -> Result<PkgIpcRequest, (&'static str
                 "info" => KernelCtlAction::Info,
                 "verify_boot" => KernelCtlAction::VerifyBoot,
                 "protect_recovery" => KernelCtlAction::ProtectRecovery,
+                "list" => KernelCtlAction::List,
+                "install" => KernelCtlAction::Install,
+                "remove" => KernelCtlAction::Remove,
                 _ => return Err(("ERR_UNSUPPORTED_OP", format!("unsupported kernel_ctl action '{act_s}'"))),
             };
             let kv = req.get_str("kernel_version").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            if matches!(action, KernelCtlAction::Install | KernelCtlAction::Remove) {
+                let k = kv.as_deref().ok_or(("ERR_MISSING_PARAM", "missing required 'kernel_version' parameter".to_string()))?;
+                if !is_valid_deb_pkg_name(k) || !k.starts_with("linux-image-") {
+                    return Err(("ERR_INVALID_PACKAGE", format!("invalid kernel package name '{k}'")));
+                }
+            }
             Ok(PkgIpcRequest::KernelCtl { action, kernel_version: kv, correlation_id: cid })
+        }
+        "repo_ctl" => {
+            let act_s = req
+                .get_str("action")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or(("ERR_MISSING_PARAM", "missing required 'action' parameter for repo_ctl".to_string()))?;
+            let action = match act_s {
+                "list" => RepoCtlAction::List,
+                "toggle" => RepoCtlAction::Toggle,
+                "add" => RepoCtlAction::Add,
+                _ => return Err(("ERR_UNSUPPORTED_OP", format!("unsupported repo_ctl action '{act_s}'"))),
+            };
+            let file = req.get_str("file").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            let enabled = req.get_bool("enabled");
+            let uri = req.get_str("uri").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            let suite = req.get_str("suite").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            let components = req.get_str("components").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            let signed_by = req.get_str("signed_by").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            if action == RepoCtlAction::Toggle {
+                let f = file.as_deref().ok_or(("ERR_MISSING_PARAM", "missing 'file' parameter".to_string()))?;
+                if f.contains("..") || !f.starts_with("/etc/apt/sources.list.d/") {
+                    return Err(("ERR_INVALID_REQUEST", "repo file must be inside /etc/apt/sources.list.d/".to_string()));
+                }
+            }
+            if action == RepoCtlAction::Add {
+                let u = uri.as_deref().ok_or(("ERR_MISSING_PARAM", "missing 'uri' parameter".to_string()))?;
+                let bad_ssrf = u.contains("169.254.169.254") || u.contains("metadata.google") || u.contains("127.0.0.1") || u.contains("localhost");
+                if !u.starts_with("https://") || bad_ssrf || u.chars().any(|c| c.is_whitespace()) {
+                    return Err(("ERR_INVALID_REQUEST", "repository URI must be a valid public HTTPS URL".to_string()));
+                }
+                let s = suite.as_deref().ok_or(("ERR_MISSING_PARAM", "missing 'suite' parameter".to_string()))?;
+                if !s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'/' | b'.')) {
+                    return Err(("ERR_INVALID_REQUEST", "invalid suite".to_string()));
+                }
+                let k = signed_by.as_deref().ok_or(("ERR_MISSING_PARAM", "signed-by keyring path required".to_string()))?;
+                if k.contains("..") || (!k.starts_with("/etc/apt/keyrings/") && !k.starts_with("/usr/share/keyrings/")) {
+                    return Err(("ERR_INVALID_REQUEST", "signed_by must reside in /etc/apt/keyrings/ or /usr/share/keyrings/".to_string()));
+                }
+            }
+            Ok(PkgIpcRequest::RepoCtl { action, file, enabled, uri, suite, components, signed_by, correlation_id: cid })
         }
         other => Err(("ERR_UNSUPPORTED_OP", format!("unsupported package daemon op '{other}'"))),
     }

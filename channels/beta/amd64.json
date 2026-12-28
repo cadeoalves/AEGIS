@@ -1,14 +1,14 @@
 {
-  "version": "0.9.1-rc.7",
-  "latest_version": "0.9.1-rc.7",
+  "version": "0.9.1-rc.8",
+  "latest_version": "0.9.1-rc.8",
   "channel": "beta",
   "architecture": "amd64",
-  "published_at": 1798458920,
-  "expires_at": 1801050920,
-  "commit": "c16c574",
+  "published_at": 1798461126,
+  "expires_at": 1801053126,
+  "commit": "ca453b4",
   "minimum_version": "0.6.0",
   "requires_reboot": false,
-  "manifest_url": "/releases/0.9.1-rc.7/manifest.json",
-  "signature_url": "/releases/0.9.1-rc.7/manifest.sig",
-  "release_notes": "AEGIS v0.9.1-rc.7 (Phase 22.1 Final Operational Acceptance): Full Network & Routing Control Plane, durable reboot-proof 90s transactional rollback, ifupdown consistency, aegis-pkg/aegis-fw-agent auto-enabled on ISO install, 64MB/128MB upload support, and clean-install verified on Proxmox VM 114."
+  "manifest_url": "/releases/0.9.1-rc.8/manifest.json",
+  "signature_url": "/releases/0.9.1-rc.8/manifest.sig",
+  "release_notes": "AEGIS v0.9.1-rc.8 (Phase 22.2 Update Center, Debian Lifecycle & Operational Reliability): Fixes P0 AGP download/install hang (follows GitHub 302 redirects, live byte/speed/ETA tracking, dead-worker & stall reconciliation), adds 18-state update transaction engine with tx_id-isolated macOS dark-graphite Live Update Console, reorganizes System > Updates into the 12-tab Unified Update Center with typed Debian APT package/security/kernel/repository management, migrates VLAN/Bridge/Bond persistence to ifupdown (/etc/network/interfaces.d/), and adds installer error/retry console."
 }

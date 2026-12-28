@@ -960,39 +960,59 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
                     if !valid_name {
                         make_err("invalid or protected bridge/bond interface name")
                     } else {
+                        let backend = aegis::network::detect_network_backend();
+                        let ifup_p = format!("/etc/network/interfaces.d/aegis-{ifname}.cfg");
                         let netdev_p = format!("/etc/systemd/network/50-aegis-{ifname}.netdev");
                         let network_p = format!("/etc/systemd/network/50-aegis-{ifname}.network");
                         if action == "delete" {
                             let _ = std::process::Command::new("/usr/sbin/ip").args(["link", "del", &ifname]).output();
+                            let _ = std::fs::remove_file(&ifup_p);
                             let _ = std::fs::remove_file(&netdev_p);
                             let _ = std::fs::remove_file(&network_p);
-                            let _ = std::process::Command::new("networkctl").arg("reload").output();
+                            if backend != "ifupdown" {
+                                let _ = std::process::Command::new("networkctl").arg("reload").output();
+                            }
                             st.audit.record(cid, "aegis-web", "ipc", "network_apply", &ifname, "ok", "bridge/bond deleted");
                             make_ok(obj(vec![("interface", Value::String(ifname)), ("kind", Value::String(kind.into())), ("action", Value::String("deleted".into()))]))
                         } else if !addr.is_empty() && (aegis::policy::parse_cidr_or_ip(addr).is_err() || addr.starts_with("10.120.1.")) {
                             make_err("invalid or protected management CIDR")
                         } else {
-                            let _ = std::fs::create_dir_all("/etc/systemd/network");
-                            let nd = if kind == "bond" {
-                                let m = if matches!(mode, "active-backup" | "802.3ad" | "balance-rr") { mode } else { "active-backup" };
-                                format!("[NetDev]\nName={ifname}\nKind=bond\nMTUBytes={mtu}\n\n[Bond]\nMode={m}\n")
+                            let safe_mode = if matches!(mode, "active-backup" | "802.3ad" | "balance-rr") { mode } else { "active-backup" };
+                            let write_res = if backend == "ifupdown" {
+                                let _ = std::fs::create_dir_all("/etc/network/interfaces.d");
+                                let mut cfg = format!("auto {ifname}\n");
+                                if addr.is_empty() {
+                                    cfg.push_str(&format!("iface {ifname} inet manual\n"));
+                                } else {
+                                    cfg.push_str(&format!("iface {ifname} inet static\n    address {addr}\n"));
+                                }
+                                cfg.push_str(&format!("    mtu {mtu}\n"));
+                                if kind == "bond" {
+                                    cfg.push_str(&format!("    bond-mode {safe_mode}\n    bond-miimon 100\n"));
+                                } else {
+                                    cfg.push_str("    bridge_ports none\n    bridge_stp off\n");
+                                }
+                                aegis::store::atomic_write_file(std::path::Path::new(&ifup_p), cfg.as_bytes(), Some(0o644))
                             } else {
-                                format!("[NetDev]\nName={ifname}\nKind=bridge\nMTUBytes={mtu}\n")
+                                let _ = std::fs::create_dir_all("/etc/systemd/network");
+                                let nd = if kind == "bond" {
+                                    format!("[NetDev]\nName={ifname}\nKind=bond\nMTUBytes={mtu}\n\n[Bond]\nMode={safe_mode}\n")
+                                } else {
+                                    format!("[NetDev]\nName={ifname}\nKind=bridge\nMTUBytes={mtu}\n")
+                                };
+                                let nk = if addr.is_empty() {
+                                    format!("[Match]\nName={ifname}\n\n[Network]\nConfigureWithoutCarrier=yes\n")
+                                } else {
+                                    format!("[Match]\nName={ifname}\n\n[Network]\nAddress={addr}\nConfigureWithoutCarrier=yes\n")
+                                };
+                                aegis::store::atomic_write_file(std::path::Path::new(&netdev_p), nd.as_bytes(), Some(0o644))
+                                    .and_then(|_| aegis::store::atomic_write_file(std::path::Path::new(&network_p), nk.as_bytes(), Some(0o644)))
                             };
-                            let nk = if addr.is_empty() {
-                                format!("[Match]\nName={ifname}\n\n[Network]\nConfigureWithoutCarrier=yes\n")
-                            } else {
-                                format!("[Match]\nName={ifname}\n\n[Network]\nAddress={addr}\nConfigureWithoutCarrier=yes\n")
-                            };
-                            if let Err(e) = aegis::store::atomic_write_file(std::path::Path::new(&netdev_p), nd.as_bytes(), Some(0o644)) {
-                                make_err(format!("netdev write failed: {e}"))
-                            } else if let Err(e) = aegis::store::atomic_write_file(std::path::Path::new(&network_p), nk.as_bytes(), Some(0o644)) {
-                                let _ = std::fs::remove_file(&netdev_p);
-                                make_err(format!("network write failed: {e}"))
+                            if let Err(e) = write_res {
+                                make_err(format!("network config write failed: {e}"))
                             } else {
                                 let _ = std::process::Command::new("/usr/sbin/ip").args(["link", "del", &ifname]).output();
                                 let mut ip_args = vec!["link", "add", "name", ifname.as_str(), "type", kind];
-                                let safe_mode = if matches!(mode, "active-backup" | "802.3ad" | "balance-rr") { mode } else { "active-backup" };
                                 if kind == "bond" {
                                     ip_args.push("mode");
                                     ip_args.push(safe_mode);
@@ -1003,16 +1023,20 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
                                         if !addr.is_empty() {
                                             let _ = std::process::Command::new("/usr/sbin/ip").args(["addr", "replace", addr, "dev", &ifname]).output();
                                         }
-                                        let _ = std::process::Command::new("networkctl").arg("reload").output();
+                                        if backend != "ifupdown" {
+                                            let _ = std::process::Command::new("networkctl").arg("reload").output();
+                                        }
                                         st.audit.record(cid, "aegis-web", "ipc", "network_apply", &ifname, "ok", kind);
                                         make_ok(obj(vec![
                                             ("interface", Value::String(ifname)),
                                             ("kind", Value::String(kind.into())),
                                             ("address", Value::String(addr.into())),
+                                            ("backend", Value::String(backend.to_string())),
                                             ("status", Value::String("applied_and_up".into())),
                                         ]))
                                     }
                                     Ok(o) => {
+                                        let _ = std::fs::remove_file(&ifup_p);
                                         let _ = std::fs::remove_file(&netdev_p);
                                         let _ = std::fs::remove_file(&network_p);
                                         make_err(format!("{kind} create failed: {}", String::from_utf8_lossy(&o.stderr).trim()))
@@ -1036,26 +1060,38 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
                 if !is_safe_vlan {
                     make_err("invalid or protected interface/VLAN parameters (1..4094)")
                 } else {
+                    let backend = aegis::network::detect_network_backend();
+                    let ifup_p = format!("/etc/network/interfaces.d/aegis-{vlan_if}.cfg");
                     let netdev_p = format!("/etc/systemd/network/50-aegis-{vlan_if}.netdev");
                     let network_p = format!("/etc/systemd/network/50-aegis-{vlan_if}.network");
                     if action == "delete" {
                         let _ = std::process::Command::new("/usr/sbin/ip").args(["link", "del", &vlan_if]).output();
+                        let _ = std::fs::remove_file(&ifup_p);
                         let _ = std::fs::remove_file(&netdev_p);
                         let _ = std::fs::remove_file(&network_p);
-                        let _ = std::process::Command::new("networkctl").arg("reload").output();
+                        if backend != "ifupdown" {
+                            let _ = std::process::Command::new("networkctl").arg("reload").output();
+                        }
                         st.audit.record(cid, "aegis-web", "ipc", "network_apply", &vlan_if, "ok", "vlan deleted");
                         make_ok(obj(vec![("interface", Value::String(vlan_if)), ("action", Value::String("deleted".into()))]))
                     } else if addr.is_empty() || aegis::policy::parse_cidr_or_ip(addr).is_err() || addr.starts_with("10.120.1.") {
                         make_err("invalid or protected management CIDR")
                     } else {
-                        let _ = std::fs::create_dir_all("/etc/systemd/network");
-                        let nd = format!("[NetDev]\nName={vlan_if}\nKind=vlan\nMTUBytes={mtu}\n\n[VLAN]\nId={vid}\n");
-                        let nk = format!("[Match]\nName={vlan_if}\n\n[Network]\nAddress={addr}\nConfigureWithoutCarrier=yes\n");
-                        if let Err(e) = aegis::store::atomic_write_file(std::path::Path::new(&netdev_p), nd.as_bytes(), Some(0o644)) {
-                            make_err(format!("netdev write failed: {e}"))
-                        } else if let Err(e) = aegis::store::atomic_write_file(std::path::Path::new(&network_p), nk.as_bytes(), Some(0o644)) {
-                            let _ = std::fs::remove_file(&netdev_p);
-                            make_err(format!("network write failed: {e}"))
+                        let write_res = if backend == "ifupdown" {
+                            let _ = std::fs::create_dir_all("/etc/network/interfaces.d");
+                            let cfg = format!(
+                                "auto {vlan_if}\niface {vlan_if} inet static\n    address {addr}\n    mtu {mtu}\n    vlan-raw-device {parent}\n"
+                            );
+                            aegis::store::atomic_write_file(std::path::Path::new(&ifup_p), cfg.as_bytes(), Some(0o644))
+                        } else {
+                            let _ = std::fs::create_dir_all("/etc/systemd/network");
+                            let nd = format!("[NetDev]\nName={vlan_if}\nKind=vlan\nMTUBytes={mtu}\n\n[VLAN]\nId={vid}\n");
+                            let nk = format!("[Match]\nName={vlan_if}\n\n[Network]\nAddress={addr}\nConfigureWithoutCarrier=yes\n");
+                            aegis::store::atomic_write_file(std::path::Path::new(&netdev_p), nd.as_bytes(), Some(0o644))
+                                .and_then(|_| aegis::store::atomic_write_file(std::path::Path::new(&network_p), nk.as_bytes(), Some(0o644)))
+                        };
+                        if let Err(e) = write_res {
+                            make_err(format!("vlan config write failed: {e}"))
                         } else {
                             let _ = std::process::Command::new("/usr/sbin/ip").args(["link", "del", &vlan_if]).output();
                             let add = std::process::Command::new("/usr/sbin/ip").args(["link", "add", "link", parent, "name", &vlan_if, "type", "vlan", "id", &vid.to_string()]).output();
@@ -1065,13 +1101,16 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
                                     let ipr = std::process::Command::new("/usr/sbin/ip").args(["addr", "replace", addr, "dev", &vlan_if]).output();
                                     match ipr {
                                         Ok(io) if io.status.success() => {
-                                            let _ = std::process::Command::new("networkctl").arg("reload").output();
+                                            if backend != "ifupdown" {
+                                                let _ = std::process::Command::new("networkctl").arg("reload").output();
+                                            }
                                             st.audit.record(cid, "aegis-web", "ipc", "network_apply", &vlan_if, "ok", addr);
                                             make_ok(obj(vec![
                                                 ("interface", Value::String(vlan_if)),
                                                 ("parent", Value::String(parent.into())),
                                                 ("vlan_id", Value::Number(vid as f64)),
                                                 ("address", Value::String(addr.into())),
+                                                ("backend", Value::String(backend.to_string())),
                                                 ("status", Value::String("applied_and_up".into())),
                                             ]))
                                         }
