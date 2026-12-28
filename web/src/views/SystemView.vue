@@ -32,6 +32,13 @@ const updDiag = ref<any>(null)
 const updSettings = reactive({ provider: 'onprem', github_repo: 'cadeoalves/AEGIS', server_url: 'https://10.120.1.108:9444', channel: 'stable', automatic_check: true, check_interval_minutes: 1440, automatic_download: true, verify_tls: true, rollback_enabled: true })
 const offlineAgpFile = ref<File | null>(null)
 const updBusy = ref(false)
+const activeUpdateChannel = computed(() => data.value?.config?.channel || updSettings.channel)
+const channelOptions = computed<string[]>(() => {
+  const reported = data.value?.channels ?? data.value?.available_channels
+  const values = Array.isArray(reported) ? reported.filter((ch: unknown): ch is string => typeof ch === 'string') : []
+  return [...new Set([ ...values, activeUpdateChannel.value ])]
+})
+const channelChangeDisabled = computed(() => loading.value || updBusy.value || !!data.value?.progress?.active || !data.value?.config?.channel)
 const showConfirm = ref(false)
 const impactLoading = ref(false)
 const schedTime = ref('')
@@ -621,8 +628,19 @@ async function saveUpdateSettings() {
   } catch (e: any) { notify(e.message, 'err') }
 }
 
+async function onChannelChange(event: Event) {
+  const select = event.target as HTMLSelectElement
+  const requested = select.value
+  if (channelChangeDisabled.value || !channelOptions.value.includes(requested) || requested === activeUpdateChannel.value) {
+    select.value = activeUpdateChannel.value
+    return
+  }
+  await setChannel(requested)
+  select.value = activeUpdateChannel.value
+}
+
 async function setChannel(ch: string) {
-  if (updBusy.value || data.value?.progress?.active) return
+  if (channelChangeDisabled.value || !channelOptions.value.includes(ch) || ch === activeUpdateChannel.value) return
   updBusy.value = true
   try {
     await api('/api/v1/updates/channel', 'POST', { channel: ch })
@@ -884,11 +902,11 @@ onUnmounted(stopUpdPoll)
         <div v-else class="notice info mb-2">
           <strong>{{ data?.target_version || updResult?.latest_version }}</strong> ({{ data?.config?.channel }}) · {{ fmtBytes(data?.check_meta?.target_size_bytes || 0) }}
         </div>
-        <div class="grid g-3 mb-2">
-          <div v-for="ch in (data?.channels || ['stable','rc','beta'])" :key="ch" class="card" style="padding:12px">
-            <div class="card-hdr"><strong class="mono">{{ ch }}</strong><StatusPill :label="data?.config?.channel === ch ? t('vw_system.upd_active_ch') : t('vw_system.upd_avail_lbl')" :tone="data?.config?.channel === ch ? 'ok' : 'muted'" /></div>
-            <button class="btn btn-sm btn-sec" :disabled="data?.config?.channel === ch" @click="setChannel(ch)">{{ t('vw_system.upd_switch_ch') }}</button>
-          </div>
+        <div class="field mb-2" style="max-width:320px">
+          <label for="aegis-update-channel">{{ t('vw_system.channel') }}</label>
+          <select id="aegis-update-channel" class="select" :value="activeUpdateChannel" :disabled="channelChangeDisabled" @change="onChannelChange">
+            <option v-for="ch in channelOptions" :key="ch" :value="ch">{{ ch }}</option>
+          </select>
         </div>
         <div class="grid g-2">
           <div class="field"><label>{{ t('vw_system.upd_provider') }}</label><select v-model="updSettings.provider" class="input"><option value="github">GitHub</option><option value="onprem">On-Premises</option><option value="custom">HTTPS</option></select></div>
@@ -1105,11 +1123,11 @@ onUnmounted(stopUpdPoll)
 
       <div v-else-if="updTab === 'channels'">
         <div class="notice info mb-2">{{ t('vw_system.upd_ch_cert_note') }}</div>
-        <div class="grid g-3">
-          <div v-for="ch in (data?.available_channels || ['stable','rc','beta'])" :key="ch" class="card">
-            <div class="card-hdr"><strong class="mono">{{ ch }}</strong><StatusPill :label="(data?.config?.channel || 'stable') === ch ? t('vw_system.active') : t('vw_system.upd_available_ch')" :tone="(data?.config?.channel || 'stable') === ch ? 'ok' : 'muted'" /></div>
-            <button class="btn btn-sm btn-primary" @click="setChannel(ch)">{{ t('vw_system.upd_select_ch') }}</button>
-          </div>
+        <div class="field mb-2" style="max-width:320px">
+          <label for="aegis-release-channel">{{ t('vw_system.channel') }}</label>
+          <select id="aegis-release-channel" class="select" :value="activeUpdateChannel" :disabled="channelChangeDisabled" @change="onChannelChange">
+            <option v-for="ch in channelOptions" :key="ch" :value="ch">{{ ch }}</option>
+          </select>
         </div>
       </div>
 
@@ -1118,7 +1136,7 @@ onUnmounted(stopUpdPoll)
           <div class="field"><label>{{ t('vw_system.upd_provider') }}</label><select v-model="updSettings.provider" class="select"><option value="github">github</option><option value="onprem">onprem</option><option value="custom">custom</option></select></div>
           <div v-if="updSettings.provider === 'github'" class="field"><label>{{ t('vw_system.upd_github_repo') }}</label><input v-model="updSettings.github_repo" class="input mono" /></div>
           <div v-else class="field"><label>{{ t('vw_system.upd_repo_url') }}</label><input v-model="updSettings.server_url" class="input mono" /></div>
-          <div class="field"><label>{{ t('vw_system.channel') }}</label><select v-model="updSettings.channel" class="select"><option v-for="ch in (data?.available_channels || ['stable','rc','beta'])" :key="ch" :value="ch">{{ ch }}</option></select></div>
+          <div class="field"><label>{{ t('vw_system.channel') }}</label><select v-model="updSettings.channel" class="select"><option v-for="ch in channelOptions" :key="ch" :value="ch">{{ ch }}</option></select></div>
         </div>
         <div class="flex mb-2" style="gap:16px;flex-wrap:wrap">
           <label class="flex" style="gap:6px"><input type="checkbox" class="toggle" v-model="updSettings.automatic_check" /><span>{{ t('vw_system.upd_auto_check') }}</span></label>

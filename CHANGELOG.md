@@ -1,3 +1,7 @@
+## 1.0.0-rc.2 — Update channel selector
+
+- Replace channel cards with a single backend-driven dropdown; show the current channel, prevent changes during updates, and preserve the confirmed selection when a change fails.
+
 ## 1.0.0-rc.1 — release candidate
 
 - Report the actual embedded frontend build version and flag missing/mismatched updater versions.
