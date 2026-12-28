@@ -1,3 +1,8 @@
+## 1.0.0-rc.3 — Separate update consoles
+
+- Scope AGP controls, progress and logs to AEGIS/offline update tabs.
+- Keep Debian and security APT output independently scoped, including asynchronous results. Kernel logs remain on the kernel tab.
+
 ## 1.0.0-rc.2 — Update channel selector
 
 - Replace channel cards with a single backend-driven dropdown; show the current channel, prevent changes during updates, and preserve the confirmed selection when a change fails.

@@ -128,8 +128,13 @@ const aptUpgradable = ref<any[]>([])
 const aptInventory = ref<any[]>([])
 const aptSearchQ = ref('')
 const aptSearchRes = ref<any[]>([])
-const aptSimOutput = ref('')
-const aptTermExpanded = ref(false)
+type AptConsoleTab = 'debian' | 'security'
+const aptConsoleTab = computed<AptConsoleTab>(() => updTab.value === 'security' ? 'security' : 'debian')
+const aptOutputs = reactive<Record<AptConsoleTab, string>>({ debian: '', security: '' })
+const aptExpanded = reactive<Record<AptConsoleTab, boolean>>({ debian: false, security: false })
+const aptSimOutput = computed({ get: () => aptOutputs[aptConsoleTab.value], set: (value: string) => { aptOutputs[aptConsoleTab.value] = value } })
+const aptTermExpanded = computed({ get: () => aptExpanded[aptConsoleTab.value], set: (value: boolean) => { aptExpanded[aptConsoleTab.value] = value } })
+const isAgpExecutionTab = computed(() => props.moduleId === 'updates' && (updTab.value === 'aegis' || updTab.value === 'offline'))
 const aptHistory = ref<string[]>([])
 const kernList = ref<any>(null)
 const kernTermOutput = ref('')
@@ -442,16 +447,17 @@ function copyTermText(val: string) {
 }
 
 async function refreshApt() {
+  const owner = aptConsoleTab.value
   updBusy.value = true
-  aptSimOutput.value = `[${new Date().toLocaleTimeString()}] $ apt-get update\n`
+  aptOutputs[owner] = `[${new Date().toLocaleTimeString()}] $ apt-get update\n`
   try {
     const r = await api('/api/v1/system/apt/refresh', 'POST', {})
     const out = pkgData(r)?.output || 'APT package index refreshed.'
-    aptSimOutput.value += out
+    aptOutputs[owner] += out
     await loadAptUpgradable()
     notify('OK', 'ok')
   } catch (e: any) {
-    aptSimOutput.value += `ERROR: ${e.message}`
+    aptOutputs[owner] += `ERROR: ${e.message}`
     notify(e.message, 'err')
   }
   finally { updBusy.value = false }
@@ -474,28 +480,30 @@ async function toggleHold(pkg: string, hold: boolean) {
 }
 
 async function simulateApt(mode: string) {
+  const owner = aptConsoleTab.value
   updBusy.value = true
-  aptSimOutput.value = `[${new Date().toLocaleTimeString()}] $ apt-get -s ${mode === 'full' ? 'full-upgrade' : 'upgrade'} (${mode})\n`
+  aptOutputs[owner] = `[${new Date().toLocaleTimeString()}] $ apt-get -s ${mode === 'full' ? 'full-upgrade' : 'upgrade'} (${mode})\n`
   try {
     const r = await api('/api/v1/system/apt/simulate', 'POST', { mode })
-    aptSimOutput.value += pkgData(r)?.output || ''
+    aptOutputs[owner] += pkgData(r)?.output || ''
   } catch (e: any) {
-    aptSimOutput.value += `ERROR: ${e.message}`
+    aptOutputs[owner] += `ERROR: ${e.message}`
     notify(e.message, 'err')
   }
   finally { updBusy.value = false }
 }
 
 async function runAptUpgrade(mode: string, download_only = false) {
+  const owner = aptConsoleTab.value
   updBusy.value = true
-  aptSimOutput.value = `[${new Date().toLocaleTimeString()}] $ apt-get ${download_only ? '-d ' : ''}upgrade (${mode})\n`
+  aptOutputs[owner] = `[${new Date().toLocaleTimeString()}] $ apt-get ${download_only ? '-d ' : ''}upgrade (${mode})\n`
   try {
     const r = await api('/api/v1/system/apt/upgrade', 'POST', { mode, download_only })
-    aptSimOutput.value += pkgData(r)?.output || 'OK'
+    aptOutputs[owner] += pkgData(r)?.output || 'OK'
     await loadAptUpgradable()
     notify('OK', 'ok')
   } catch (e: any) {
-    aptSimOutput.value += `ERROR: ${e.message}`
+    aptOutputs[owner] += `ERROR: ${e.message}`
     notify(e.message, 'err')
   }
   finally { updBusy.value = false }
@@ -725,6 +733,7 @@ watch(() => props.moduleId, mod => {
   void load()
 })
 watch(updTab, tab => {
+  if (!isAgpExecutionTab.value) conFullscreen.value = false
   if (!isUpdateModule.value) return
   if (tab === 'debian' || tab === 'security') void loadAptUpgradable()
   if (tab === 'avi') void loadAvi()
@@ -787,7 +796,9 @@ onUnmounted(stopUpdPoll)
     <!-- UPDATES (AGP) -->
     <div v-else-if="isUpdateModule" class="card">
       <template v-if="moduleId === 'updates'">
-      <div class="card-hdr">
+      <TabBar v-model="updTab" :tabs="updTabs" />
+
+      <div v-if="updTab === 'aegis'" class="card-hdr mt-2" data-update-actions="agp">
         <h2 class="card-title">{{ t('vw_system.updates_title') }}</h2>
         <div class="flex" style="gap:6px">
           <button class="btn btn-sec" :disabled="updBusy" @click="checkUpdates">{{ t('vw_system.check_updates_btn') }}</button>
@@ -800,10 +811,8 @@ onUnmounted(stopUpdPoll)
         </div>
       </div>
 
-      <TabBar v-model="updTab" :tabs="updTabs" />
-
       <!-- REAL-TIME PROGRESS PANEL -->
-      <div v-if="data?.progress?.active || ['failed', 'rolled_back', 'cancelled'].includes(progressPhase)" class="card mb-2" style="border-left:4px solid var(--im-accent)">
+      <div v-if="isAgpExecutionTab && (data?.progress?.active || ['failed', 'rolled_back', 'cancelled'].includes(progressPhase))" data-update-progress="agp" class="card mb-2" style="border-left:4px solid var(--im-accent)">
         <div class="card-hdr">
           <h3 class="card-title">{{ t('vw_system.upd_prog_title') }} — v{{ data?.progress?.target_version || data?.target_version }}</h3>
           <StatusPill :label="`${data?.progress?.progress_pct ?? 0}%`" :tone="progressPhase === 'failed' ? 'err' : data?.progress?.active ? 'info' : 'ok'" />
@@ -821,7 +830,7 @@ onUnmounted(stopUpdPoll)
       </div>
 
       <!-- MACOS DARK GRAPHITE LIVE UPDATE CONSOLE -->
-      <div v-if="(updTab === 'aegis' || updTab === 'offline' || data?.progress?.active) && (filteredTxLogs.length || (data?.tx_logs || []).length || data?.progress?.active)" class="mb-2" :style="conFullscreen ? 'position:fixed;inset:16px;z-index:1100;display:flex;flex-direction:column;border-radius:10px;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,0.6)' : 'border-radius:10px;overflow:hidden;border:1px solid #30343c'">
+      <div v-if="isAgpExecutionTab && (filteredTxLogs.length || (data?.tx_logs || []).length || data?.progress?.active)" data-console="agp" class="mb-2" :style="conFullscreen ? 'position:fixed;inset:16px;z-index:1100;display:flex;flex-direction:column;border-radius:10px;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,0.6)' : 'border-radius:10px;overflow:hidden;border:1px solid #30343c'">
         <div style="background:#1c1e22;color:#e5e7eb;padding:8px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border-bottom:1px solid #2d3139">
           <div class="flex" style="align-items:center;gap:8px">
             <span style="width:10px;height:10px;border-radius:50%;background:#ef4444;display:inline-block"></span>
@@ -986,7 +995,7 @@ onUnmounted(stopUpdPoll)
           <input v-model="aptSearchQ" :placeholder="t('vw_system.apt_search_ph')" class="input" @keyup.enter="searchApt" />
           <button class="btn btn-sec" @click="searchApt">{{ t('vw_system.refresh_btn') }}</button>
         </div>
-        <div v-if="aptSimOutput" class="mb-2" style="border-radius:10px;overflow:hidden;border:1px solid #30343c">
+        <div v-if="aptSimOutput" data-console="apt" :data-console-owner="aptConsoleTab" class="mb-2" style="border-radius:10px;overflow:hidden;border:1px solid #30343c">
           <div style="background:#1c1e22;color:#e5e7eb;padding:7px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid #2d3139">
             <div class="flex" style="align-items:center;gap:8px">
               <span style="width:10px;height:10px;border-radius:50%;background:#ef4444;display:inline-block"></span>
@@ -1027,7 +1036,7 @@ onUnmounted(stopUpdPoll)
           <button class="btn btn-primary" @click="loadKernels">{{ t('vw_system.refresh_btn') }}</button>
           <button class="btn btn-sec" @click="installKernel('linux-image-amd64')">{{ t('vw_system.kern_install') }}</button>
         </div>
-        <div v-if="kernTermOutput" class="mb-2" style="border-radius:10px;overflow:hidden;border:1px solid #30343c">
+        <div v-if="kernTermOutput" data-console="kernel" class="mb-2" style="border-radius:10px;overflow:hidden;border:1px solid #30343c">
           <div style="background:#1c1e22;color:#e5e7eb;padding:7px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid #2d3139">
             <div class="flex" style="align-items:center;gap:8px">
               <span style="width:10px;height:10px;border-radius:50%;background:#ef4444;display:inline-block"></span>
