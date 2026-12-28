@@ -1,14 +1,14 @@
 {
-  "version": "0.9.1-rc.4",
-  "latest_version": "0.9.1-rc.4",
+  "version": "0.9.1-rc.5",
+  "latest_version": "0.9.1-rc.5",
   "channel": "beta",
   "architecture": "amd64",
-  "published_at": 1798411653,
-  "expires_at": 1801003653,
-  "commit": "d0d6653",
+  "published_at": 1798457056,
+  "expires_at": 1801049056,
+  "commit": "f20e89c",
   "minimum_version": "0.6.0",
   "requires_reboot": false,
-  "manifest_url": "/releases/0.9.1-rc.4/manifest.json",
-  "signature_url": "/releases/0.9.1-rc.4/manifest.sig",
-  "release_notes": "AEGIS v0.9.1-rc.4 (AGP Update): Complete Network Management & Routing Control Plane (Interfaces edit/enable/disable/IPv4/IPv6/MTU/roles, Gateways CRUD + TCP/ICMP/HTTP health monitor, Static Routes + Kernel table, Multi-WAN failover/load-balance, rollback) + aegis-fw-agent.service ReadWritePaths fix."
+  "manifest_url": "/releases/0.9.1-rc.5/manifest.json",
+  "signature_url": "/releases/0.9.1-rc.5/manifest.sig",
+  "release_notes": "AEGIS v0.9.1-rc.5 (AGP Update): Fixes HTTP 413 Payload Too Large on offline .agp / backup uploads (64MB in aegis-web, 128MB in nginx) + includes all Phase 22.1 Network/Routing/Multi-WAN & aegis-fw-agent/aegis-pkg fixes."
 }

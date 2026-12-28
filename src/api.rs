@@ -531,22 +531,22 @@ pub fn handle_connection(mut stream: TcpStream, shared: Arc<Mutex<AppState>>) {
     let mut raw = Vec::new();
     let mut chunk = [0u8; 4096];
     let mut expected_len: Option<usize> = None;
+    let mut max_bytes = MAX_HTTP_BYTES;
     loop {
         match stream.read(&mut chunk) {
             Ok(0) => break,
             Ok(n) => {
                 raw.extend_from_slice(&chunk[..n]);
-                if raw.len() > MAX_HTTP_BYTES {
-                    let _ = json_resp(
-                        &mut stream,
-                        "413 Payload Too Large",
-                        &obj(vec![("error", Value::String("request too large".into()))]),
-                    );
-                    return;
-                }
                 if expected_len.is_none() {
                     if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
                         let head = String::from_utf8_lossy(&raw[..pos]);
+                        let req_line = head.lines().next().unwrap_or("");
+                        if req_line.starts_with("POST /api/v1/updates/offline ")
+                            || req_line.starts_with("POST /api/v1/backup/restore ")
+                            || req_line.starts_with("POST /api/v1/configuration/restore ")
+                        {
+                            max_bytes = 64 * 1024 * 1024;
+                        }
                         let cl = head
                             .lines()
                             .find_map(|l| {
@@ -560,6 +560,14 @@ pub fn handle_connection(mut stream: TcpStream, shared: Arc<Mutex<AppState>>) {
                             .unwrap_or(0);
                         expected_len = Some(pos + 4 + cl);
                     }
+                }
+                if raw.len() > max_bytes {
+                    let _ = json_resp(
+                        &mut stream,
+                        "413 Payload Too Large",
+                        &obj(vec![("error", Value::String("request too large".into()))]),
+                    );
+                    return;
                 }
                 if let Some(want) = expected_len {
                     if raw.len() >= want {
