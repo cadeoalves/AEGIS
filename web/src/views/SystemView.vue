@@ -768,6 +768,7 @@ onUnmounted(stopUpdPoll)
 
     <!-- UPDATES (AGP) -->
     <div v-else-if="isUpdateModule" class="card">
+      <template v-if="moduleId === 'updates'">
       <div class="card-hdr">
         <h2 class="card-title">{{ t('vw_system.updates_title') }}</h2>
         <div class="flex" style="gap:6px">
@@ -838,6 +839,7 @@ onUnmounted(stopUpdPoll)
       </div>
 
       <TabBar v-model="updTab" :tabs="updTabs" />
+      </template>
 
       <div v-if="updTab === 'overview'">
         <div class="grid g-4 mb-2">

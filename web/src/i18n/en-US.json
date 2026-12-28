@@ -181,5 +181,6 @@
   "session.mfa_verified_ok": "TOTP Verified",
   "session.mfa_disable_btn": "Disable MFA",
   "session.mfa_disabled_ok": "MFA disabled",
-  "session.mfa_recovery_hint": "Save these one-time recovery codes in a safe place:"
+  "session.mfa_recovery_hint": "Save these one-time recovery codes in a safe place:",
+  "nav.haproxy-lb": "HAProxy Load Balancer"
 }

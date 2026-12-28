@@ -1,3 +1,9 @@
+## [0.9.2-rc.11] - 2026-12-28 (EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE)
+
+### Changed
+- **Scoped Update Modules (`SystemView.vue`):** Individual sidebar views (Debian Packages, Security Updates, Vulnerability Intelligence, Kernel Management, Software Repositories, Update History) now display only their own content without the AEGIS AGP Update Agent header, AGP Live Console, or full TabBar.
+- **Standalone HAProxy Load Balancer Module (`LoadBalancerView.vue`, `ServicesCatalogView.vue`, `menu.ts`):** Moved the Application Load Balancer (HAProxy L4/L7) out of Services Catalog into its own standalone module under Services with install/remove and service controls.
+
 ## [0.9.2-rc.10] - 2026-12-28 (EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE)
 
 ### Changed

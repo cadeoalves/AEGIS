@@ -1,17 +1,17 @@
 {
-  "version": "0.9.2-rc.10",
-  "latest_version": "0.9.2-rc.10",
+  "version": "0.9.2-rc.11",
+  "latest_version": "0.9.2-rc.11",
   "channel": "beta",
   "architecture": "amd64",
-  "published_at": 1798479521,
-  "expires_at": 1801071521,
-  "commit": "1f557de",
+  "published_at": 1798479770,
+  "expires_at": 1801071770,
+  "commit": "ca834a4",
   "minimum_version": "0.6.0",
   "requires_reboot": false,
-  "manifest_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.10/manifest.json",
-  "signature_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.10/manifest.sig",
-  "download_url": "https://github.com/cadeoalves/AEGIS/releases/download/v0.9.2-rc.10/AEGIS-0.9.2-rc.10-amd64.agp",
-  "release_notes": "AEGIS v0.9.2-rc.10 (EXPERIMENTAL RELEASE \u2014 NOT CERTIFIED FOR PRODUCTION USE): Cleaner update console UI, standalone HA module, on-demand iputils-ping auto-install, Dashboard/Telemetry/AVI fixes.",
-  "manifest_sig_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.10/manifest.sig",
-  "sha256": "624ba86b68daaf35dfdbe5b880a6c9c2b18ed359262c37efee67a064f72470f8"
+  "manifest_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.11/manifest.json",
+  "signature_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.11/manifest.sig",
+  "download_url": "https://github.com/cadeoalves/AEGIS/releases/download/v0.9.2-rc.11/AEGIS-0.9.2-rc.11-amd64.agp",
+  "release_notes": "AEGIS v0.9.2-rc.11 (EXPERIMENTAL RELEASE \u2014 NOT CERTIFIED FOR PRODUCTION USE): Isolate update modules cleanly and move HAProxy Load Balancer to standalone module.",
+  "manifest_sig_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/0.9.2-rc.11/manifest.sig",
+  "sha256": "7b1eda1817e2237643b09b60ea90818cee74ebaa2229c7ce3199d468e77daa8f"
 }

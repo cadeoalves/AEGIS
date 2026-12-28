@@ -31,7 +31,7 @@ async function load() {
       api('/api/v1/services/apt').catch(() => ({ packages: [] })),
       api('/api/v1/lb').catch(() => ({ enabled: false, frontends: [], backends: [] })),
     ])
-    cat.value = c; deps.value = d; aptPkgs.value = (a.data?.packages || a.packages || []).filter((p: any) => !['keepalived', 'conntrackd'].includes(p.package)); lbCfg.value = l
+    cat.value = c; deps.value = d; aptPkgs.value = (a.data?.packages || a.packages || []).filter((p: any) => !['keepalived', 'conntrackd', 'haproxy'].includes(p.package)); lbCfg.value = l
   } catch (e: any) { notify(e.message, 'err') }
   finally { loading.value = false }
 }
@@ -135,21 +135,5 @@ onMounted(load)
       <pre v-if="aptLog" class="raw-code mt-2">{{ aptLog }}</pre>
     </div>
 
-    <div class="card" style="margin-top:14px">
-      <div class="card-hdr">
-        <h2 class="card-title">{{ t('vw_servicescatalog.lb_title') }}</h2>
-        <div class="flex" style="gap:8px">
-          <label class="flex" style="gap:6px;align-items:center"><input type="checkbox" class="toggle" v-model="lbCfg.enabled" /><span>{{ t('vw_servicescatalog.lb_enable') }}</span></label>
-          <button class="btn btn-sec" @click="saveAndApplyLb(false)">{{ t('vw_servicescatalog.lb_save_btn') }}</button>
-          <button class="btn btn-primary" @click="saveAndApplyLb(true)">{{ t('vw_servicescatalog.lb_apply_btn') }}</button>
-        </div>
-      </div>
-      <div class="form-grid">
-        <div class="field"><label>{{ t('vw_servicescatalog.lb_name') }}</label><input v-model="lbForm.name" class="input mono" /></div>
-        <div class="field"><label>{{ t('vw_servicescatalog.lb_port') }}</label><input v-model.number="lbForm.listen_port" type="number" class="input mono" /></div>
-        <div class="field"><label>{{ t('vw_servicescatalog.lb_algo') }}</label><select v-model="lbForm.balance" class="select"><option value="roundrobin">roundrobin</option><option value="leastconn">leastconn</option><option value="source">source</option></select></div>
-        <div class="field"><label>{{ t('vw_servicescatalog.lb_servers') }}</label><input v-model="lbForm.servers" class="input mono" placeholder="10.200.10.10:8080, 10.200.10.11:8080" /></div>
-      </div>
-    </div>
   </div>
 </template>

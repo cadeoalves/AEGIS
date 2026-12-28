@@ -86,6 +86,7 @@ export const MENU: MenuGroup[] = [
       { id: 'wol-ddns', label: 'DDNS & Wake-on-LAN', icon: 'plug', desc: 'Dynamic DNS e Magic Packet UDP/9' },
       { id: 'ids', label: 'IDS/IPS (Suricata)', icon: 'eye', desc: 'Detecção e prevenção de intrusões' },
       { id: 'nac', label: 'Captive Portal & NAC', icon: 'key', desc: 'Vouchers e controle de acesso local' },
+      { id: 'haproxy-lb', label: 'HAProxy Load Balancer', icon: 'server', desc: 'Balanceador de Carga L4/L7 e Reverse Proxy' },
     ],
   },
   {

@@ -1,7 +1,7 @@
-# AEGIS AI Firewall `v0.9.2-rc.10` Release Notes
+# AEGIS AI Firewall `v0.9.2-rc.11` Release Notes
 
 **EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE**
 
-## What's Changed in `v0.9.2-rc.10`
-- **Cleaner Update Console (`SystemView.vue`):** Removed the 11-step stage grid above the terminal, leaving only the compact progress indicator and the dark terminal console.
-- Includes all `v0.9.2-rc.9` features (standalone HA module, on-demand `iputils-ping` auto-install, Dashboard service/MGMT fixes, Telemetry RX/TX packets, and AVI CVE feed refresh).
+## What's Changed in `v0.9.2-rc.11`
+- **Clean Module Isolation:** Clicking Debian Packages, Security Updates, CVE Intelligence, Kernel Management, Repositories, or Update History in the sidebar now displays only that specific module without repeating the AEGIS AGP Update header/console/tabs.
+- **Standalone HAProxy Load Balancer:** Moved HAProxy L4/L7 out of the Services Catalog into its own dedicated module (`Services → Load Balancer (HAProxy)`) with package install/remove and service controls.

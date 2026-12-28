@@ -181,5 +181,6 @@
   "session.mfa_verified_ok": "TOTP vérifié",
   "session.mfa_disable_btn": "Désactiver MFA",
   "session.mfa_disabled_ok": "MFA désactivé",
-  "session.mfa_recovery_hint": "Conservez ces codes de récupération à usage unique en lieu sûr :"
+  "session.mfa_recovery_hint": "Conservez ces codes de récupération à usage unique en lieu sûr :",
+  "nav.haproxy-lb": "Répartiteur (HAProxy)"
 }

@@ -181,5 +181,6 @@
   "session.mfa_verified_ok": "TOTP Verificado",
   "session.mfa_disable_btn": "Desativar MFA",
   "session.mfa_disabled_ok": "MFA desativado",
-  "session.mfa_recovery_hint": "Guarde estes códigos de recuperação de utilização única em local seguro:"
+  "session.mfa_recovery_hint": "Guarde estes códigos de recuperação de utilização única em local seguro:",
+  "nav.haproxy-lb": "Load Balancer (HAProxy)"
 }

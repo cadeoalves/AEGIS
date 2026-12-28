@@ -1,0 +1,140 @@
+{
+  "schema_version": 1,
+  "product": "aegis-firewall",
+  "version": "0.9.2-rc.11",
+  "channel": "rc",
+  "architecture": "amd64",
+  "protocol_version": "1.2",
+  "minimum_version": "0.6.0",
+  "published_at": 1798479770,
+  "expires_at": 1801071770,
+  "requires_reboot": false,
+  "key_id": "public-root-2026",
+  "revoked": false,
+  "release_notes": "AEGIS v0.9.2-rc.11: Isolate update modules and move HAProxy Load Balancer to standalone module.",
+  "security_advisories": [],
+  "components": [
+    "aegis",
+    "aegis-agent",
+    "aegis-cluster",
+    "aegis-clusterd",
+    "aegis-connect",
+    "aegis-console",
+    "aegis-dns-bench",
+    "aegis-dns-proxy",
+    "aegis-fw-agent",
+    "aegis-nft-lab",
+    "aegis-pkg",
+    "aegis-protocol",
+    "aegis-update-server",
+    "aegis-updater",
+    "aglc"
+  ],
+  "artifacts": [
+    {
+      "name": "aegis",
+      "type": "bin",
+      "component": "core",
+      "sha256": "f1f17899320f992381cc2f44a57f0b8c52239ca1cbce3f90b097c406331ca0cd",
+      "size": 7711040
+    },
+    {
+      "name": "aegis-agent",
+      "type": "bin",
+      "component": "core",
+      "sha256": "29d65268d37261a0ce701aedfd8379ff4ce524156edc4262ce3e8657728cf82a",
+      "size": 838576
+    },
+    {
+      "name": "aegis-cluster",
+      "type": "bin",
+      "component": "core",
+      "sha256": "dc84e7bd4466453445bee16b4003bb513c00457cdfeebd21b1b034c23f08fa18",
+      "size": 895176
+    },
+    {
+      "name": "aegis-clusterd",
+      "type": "bin",
+      "component": "core",
+      "sha256": "1967bba537d4c9efd6636ac08109d335a0ee60f1dcabdf54d25969bbf1fc62ae",
+      "size": 982000
+    },
+    {
+      "name": "aegis-connect",
+      "type": "bin",
+      "component": "core",
+      "sha256": "1d2f453fd6e0cc81cad758858552ff733e307ef07c81052c225bd68defda5b4f",
+      "size": 814496
+    },
+    {
+      "name": "aegis-console",
+      "type": "bin",
+      "component": "core",
+      "sha256": "c2e12826255a98ca4d25ae53c122785c5a4ef4e0b4f688ab9cc9d188099f0354",
+      "size": 968600
+    },
+    {
+      "name": "aegis-dns-bench",
+      "type": "bin",
+      "component": "core",
+      "sha256": "02716e7c89ea5506eb1ce00e0b03b702bbb5e3ebd9306a03ad3a59a0bed5d4f3",
+      "size": 717000
+    },
+    {
+      "name": "aegis-dns-proxy",
+      "type": "bin",
+      "component": "core",
+      "sha256": "ed94574508c79afb356abeb8a5d1075e5004b57c7d11b2fd413d2c8cc6258e71",
+      "size": 843392
+    },
+    {
+      "name": "aegis-fw-agent",
+      "type": "bin",
+      "component": "core",
+      "sha256": "226f71f51fda1e2e3190ea2d5b9af4eeba2d27d27a1bb99adf882ec63c701d05",
+      "size": 1710120
+    },
+    {
+      "name": "aegis-nft-lab",
+      "type": "bin",
+      "component": "core",
+      "sha256": "ecf3000d655a9ff3d6b11410252bef0f9331761b6d2f986f2c9964ce89f999e6",
+      "size": 861840
+    },
+    {
+      "name": "aegis-pkg",
+      "type": "bin",
+      "component": "core",
+      "sha256": "4325d0ba7f564b2f1d830d2f0d1d8b0c6ae1289176327268400c64e3abb50f64",
+      "size": 1030960
+    },
+    {
+      "name": "aegis-protocol",
+      "type": "bin",
+      "component": "core",
+      "sha256": "8855b1d8a32bd0c4848e5cdea092410bd0e55a5dca0c52348074d11ff70b18e0",
+      "size": 840464
+    },
+    {
+      "name": "aegis-update-server",
+      "type": "bin",
+      "component": "core",
+      "sha256": "e9c1692c74bd028bb73a1d1d94608b9bef7d29e0aae1437164dce8c7ba8cb60b",
+      "size": 820336
+    },
+    {
+      "name": "aegis-updater",
+      "type": "bin",
+      "component": "core",
+      "sha256": "1f471ad262c61410082568ca3d465d4908d08806b64050310eb0d7f4906244a3",
+      "size": 1122704
+    },
+    {
+      "name": "aglc",
+      "type": "bin",
+      "component": "core",
+      "sha256": "4610fa8f52db33c59f3bde2123d0fd67e8a92ecb7634fb4a6ca5a28e7a20251e",
+      "size": 723224
+    }
+  ]
+}

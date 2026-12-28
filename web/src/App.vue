@@ -51,6 +51,7 @@ import OsKernelView from './views/OsKernelView.vue'
 import TasksServicesView from './views/TasksServicesView.vue'
 import ConnectionTraceView from './views/ConnectionTraceView.vue'
 import ServicesCatalogView from './views/ServicesCatalogView.vue'
+import LoadBalancerView from './views/LoadBalancerView.vue'
 import Dhcpv4View from './views/Dhcpv4View.vue'
 import Dhcpv6RaView from './views/Dhcpv6RaView.vue'
 import UnboundDnsView from './views/UnboundDnsView.vue'
@@ -414,6 +415,7 @@ onUnmounted(() => {
         <TasksServicesView v-else-if="activeId === 'tasks-services'" />
         <ConnectionTraceView v-else-if="activeId === 'connection-trace'" />
         <ServicesCatalogView v-else-if="activeId === 'services-catalog'" @navigate="navigate" />
+        <LoadBalancerView v-else-if="activeId === 'haproxy-lb'" />
         <Dhcpv4View v-else-if="activeId === 'dhcpv4'" />
         <Dhcpv6RaView v-else-if="activeId === 'dhcpv6'" />
         <UnboundDnsView v-else-if="activeId === 'unbound'" />
