@@ -159,7 +159,17 @@
     "vw_network.col_monitor": "Monitor",
     "vw_network.iface_edit_title": "Edit Network Interface",
     "vw_network.multiwan_mode": "Multi-WAN Mode",
-    "vw_network.multiwan_apply": "Apply Multi-WAN Policy"
+    "vw_network.multiwan_apply": "Apply Multi-WAN Policy",
+    "vw_network.tab_assignments": "Assignments",
+    "vw_network.tab_bonding": "Bonding",
+    "vw_network.tab_vips": "Virtual IPs",
+    "vw_network.tab_gw_groups": "Gateway Groups",
+    "vw_network.tab_pbr": "Policy-Based Routing",
+    "vw_network.tab_dynamic": "Dynamic Routing (OSPF/BGP)",
+    "vw_network.btn_tx_apply": "Safe Apply (90s Rollback)",
+    "vw_network.btn_tx_confirm": "Confirm Changes",
+    "vw_network.tx_banner": "Network change active — auto-rollback in",
+    "vw_network.search_placeholder": "Filter interfaces..."
   },
   "pt-BR": {
     "vw_network.status_integrated": "Integrado",
@@ -321,7 +331,17 @@
     "vw_network.col_monitor": "Monitoramento",
     "vw_network.iface_edit_title": "Editar Interface de Rede",
     "vw_network.multiwan_mode": "Modo Multi-WAN",
-    "vw_network.multiwan_apply": "Aplicar Política Multi-WAN"
+    "vw_network.multiwan_apply": "Aplicar Política Multi-WAN",
+    "vw_network.tab_assignments": "Atribuições",
+    "vw_network.tab_bonding": "Bonding (LACP)",
+    "vw_network.tab_vips": "IPs Virtuais (VIP)",
+    "vw_network.tab_gw_groups": "Grupos de Gateway",
+    "vw_network.tab_pbr": "Roteamento por Política (PBR)",
+    "vw_network.tab_dynamic": "Roteamento Dinâmico (OSPF/BGP)",
+    "vw_network.btn_tx_apply": "Aplicar Seguro (Rollback 90s)",
+    "vw_network.btn_tx_confirm": "Confirmar Alterações",
+    "vw_network.tx_banner": "Alteração de rede ativa — reversão automática em",
+    "vw_network.search_placeholder": "Filtrar interfaces..."
   },
   "pt-PT": {
     "vw_network.status_integrated": "Integrado",
@@ -483,7 +503,17 @@
     "vw_network.col_monitor": "Monitorização",
     "vw_network.iface_edit_title": "Editar Interface de Rede",
     "vw_network.multiwan_mode": "Modo Multi-WAN",
-    "vw_network.multiwan_apply": "Aplicar Política Multi-WAN"
+    "vw_network.multiwan_apply": "Aplicar Política Multi-WAN",
+    "vw_network.tab_assignments": "Atribuições",
+    "vw_network.tab_bonding": "Bonding (LACP)",
+    "vw_network.tab_vips": "IPs Virtuais (VIP)",
+    "vw_network.tab_gw_groups": "Grupos de Gateway",
+    "vw_network.tab_pbr": "Encaminhamento por Política (PBR)",
+    "vw_network.tab_dynamic": "Encaminhamento Dinâmico (OSPF/BGP)",
+    "vw_network.btn_tx_apply": "Aplicar Seguro (Rollback 90s)",
+    "vw_network.btn_tx_confirm": "Confirmar Alterações",
+    "vw_network.tx_banner": "Alteração de rede ativa — reversão automática em",
+    "vw_network.search_placeholder": "Filtrar interfaces..."
   },
   "es-ES": {
     "vw_network.status_integrated": "Integrado",
@@ -645,7 +675,17 @@
     "vw_network.col_monitor": "Monitorización",
     "vw_network.iface_edit_title": "Editar Interfaz de Red",
     "vw_network.multiwan_mode": "Modo Multi-WAN",
-    "vw_network.multiwan_apply": "Aplicar Política Multi-WAN"
+    "vw_network.multiwan_apply": "Aplicar Política Multi-WAN",
+    "vw_network.tab_assignments": "Asignaciones",
+    "vw_network.tab_bonding": "Bonding (LACP)",
+    "vw_network.tab_vips": "IPs Virtuales (VIP)",
+    "vw_network.tab_gw_groups": "Grupos de Gateways",
+    "vw_network.tab_pbr": "Enrutamiento por Políticas (PBR)",
+    "vw_network.tab_dynamic": "Enrutamiento Dinámico (OSPF/BGP)",
+    "vw_network.btn_tx_apply": "Aplicar Seguro (Rollback 90s)",
+    "vw_network.btn_tx_confirm": "Confirmar Cambios",
+    "vw_network.tx_banner": "Cambio de red activo — reversión automática en",
+    "vw_network.search_placeholder": "Filtrar interfaces..."
   },
   "de-DE": {
     "vw_network.status_integrated": "Integriert",
@@ -807,7 +847,17 @@
     "vw_network.col_monitor": "Überwachung",
     "vw_network.iface_edit_title": "Netzwerkschnittstelle Bearbeiten",
     "vw_network.multiwan_mode": "Multi-WAN-Modus",
-    "vw_network.multiwan_apply": "Multi-WAN-Richtlinie Anwenden"
+    "vw_network.multiwan_apply": "Multi-WAN-Richtlinie Anwenden",
+    "vw_network.tab_assignments": "Zuweisungen",
+    "vw_network.tab_bonding": "Bonding (LACP)",
+    "vw_network.tab_vips": "Virtuelle IPs (VIP)",
+    "vw_network.tab_gw_groups": "Gateway-Gruppen",
+    "vw_network.tab_pbr": "Policy-Based Routing (PBR)",
+    "vw_network.tab_dynamic": "Dynamisches Routing (OSPF/BGP)",
+    "vw_network.btn_tx_apply": "Sicher Anwenden (90s Rollback)",
+    "vw_network.btn_tx_confirm": "Änderungen Bestätigen",
+    "vw_network.tx_banner": "Netzwerkänderung aktiv — Auto-Rollback in",
+    "vw_network.search_placeholder": "Schnittstellen filtern..."
   },
   "fr-FR": {
     "vw_network.status_integrated": "Intégré",
@@ -969,6 +1019,16 @@
     "vw_network.col_monitor": "Supervision",
     "vw_network.iface_edit_title": "Modifier Interface Réseau",
     "vw_network.multiwan_mode": "Mode Multi-WAN",
-    "vw_network.multiwan_apply": "Appliquer Politique Multi-WAN"
+    "vw_network.multiwan_apply": "Appliquer Politique Multi-WAN",
+    "vw_network.tab_assignments": "Affectations",
+    "vw_network.tab_bonding": "Agrégation (Bonding)",
+    "vw_network.tab_vips": "IPs Virtuelles (VIP)",
+    "vw_network.tab_gw_groups": "Groupes de Passerelles",
+    "vw_network.tab_pbr": "Routage par Politique (PBR)",
+    "vw_network.tab_dynamic": "Routage Dynamique (OSPF/BGP)",
+    "vw_network.btn_tx_apply": "Appliquer Sûr (Rollback 90s)",
+    "vw_network.btn_tx_confirm": "Confirmer Changements",
+    "vw_network.tx_banner": "Changement réseau actif — annulation auto dans",
+    "vw_network.search_placeholder": "Filtrer interfaces..."
   }
 }

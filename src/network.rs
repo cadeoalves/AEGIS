@@ -987,6 +987,557 @@ pub fn render_chrony_conf(servers: &[String], allow_subnet: Option<&str>) -> Res
     Ok(out)
 }
 
+#[derive(Debug, Clone)]
+pub struct VlanConfig {
+    pub name: String,
+    pub parent_if: String,
+    pub vlan_id: u16,
+    pub role: String,
+    pub enabled: bool,
+    pub ipv4_cidr: String,
+    pub ipv6_cidr: String,
+    pub mtu: u32,
+    pub description: String,
+}
+
+impl VlanConfig {
+    pub fn from_json(v: &Value) -> Result<Self, String> {
+        let parent_if = v.get_str("parent_if").unwrap_or("").trim().to_string();
+        let vlan_id = v.get_u64("vlan_id").unwrap_or(0) as u16;
+        let name = v
+            .get_str("name")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("{parent_if}.{vlan_id}"));
+        let c = Self {
+            name,
+            parent_if,
+            vlan_id,
+            role: v.get_str("role").unwrap_or("VLAN").trim().to_uppercase(),
+            enabled: v.get_bool("enabled").unwrap_or(true),
+            ipv4_cidr: v.get_str("ipv4_cidr").or_else(|| v.get_str("address_cidr")).unwrap_or("").trim().to_string(),
+            ipv6_cidr: v.get_str("ipv6_cidr").unwrap_or("").trim().to_string(),
+            mtu: v.get_u64("mtu").unwrap_or(1500) as u32,
+            description: v.get_str("description").unwrap_or("").trim().to_string(),
+        };
+        c.validate(&[])?;
+        Ok(c)
+    }
+
+    pub fn validate(&self, existing: &[VlanConfig]) -> Result<(), String> {
+        validate_interface_name(&self.parent_if).map_err(|e| format!("{e:?}"))?;
+        validate_interface_name(&self.name).map_err(|e| format!("{e:?}"))?;
+        if !(1..=4094).contains(&self.vlan_id) {
+            return Err("VLAN ID must be between 1 and 4094".into());
+        }
+        if !(576..=9216).contains(&self.mtu) {
+            return Err("MTU must be between 576 and 9216".into());
+        }
+        if !self.ipv4_cidr.is_empty() {
+            parse_cidr_or_ip(&self.ipv4_cidr).map_err(|_| "invalid VLAN IPv4 CIDR".to_string())?;
+        }
+        if !self.ipv6_cidr.is_empty() {
+            parse_cidr_or_ip(&self.ipv6_cidr).map_err(|_| "invalid VLAN IPv6 CIDR".to_string())?;
+        }
+        for other in existing {
+            if other.name != self.name && other.parent_if == self.parent_if && other.vlan_id == self.vlan_id {
+                return Err(format!("duplicate VLAN ID {} on {}", self.vlan_id, self.parent_if));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn to_json(&self) -> Value {
+        obj(vec![
+            ("name", Value::String(self.name.clone())),
+            ("parent_if", Value::String(self.parent_if.clone())),
+            ("vlan_id", Value::Number(self.vlan_id as f64)),
+            ("role", Value::String(self.role.clone())),
+            ("enabled", Value::Bool(self.enabled)),
+            ("ipv4_cidr", Value::String(self.ipv4_cidr.clone())),
+            ("ipv6_cidr", Value::String(self.ipv6_cidr.clone())),
+            ("mtu", Value::Number(self.mtu as f64)),
+            ("description", Value::String(self.description.clone())),
+        ])
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct BridgeConfig {
+    pub name: String,
+    pub members: Vec<String>,
+    pub stp: bool,
+    pub ipv4_cidr: String,
+    pub ipv6_cidr: String,
+    pub mtu: u32,
+    pub enabled: bool,
+    pub description: String,
+}
+
+impl BridgeConfig {
+    pub fn from_json(v: &Value) -> Result<Self, String> {
+        let members = v
+            .get("members")
+            .and_then(|x| x.as_array())
+            .map(|a| a.iter().filter_map(|s| s.as_str().map(|t| t.trim().to_string())).filter(|s| !s.is_empty()).collect())
+            .unwrap_or_default();
+        let c = Self {
+            name: v.get_str("name").unwrap_or("").trim().to_string(),
+            members,
+            stp: v.get_bool("stp").unwrap_or(true),
+            ipv4_cidr: v.get_str("ipv4_cidr").or_else(|| v.get_str("address_cidr")).unwrap_or("").trim().to_string(),
+            ipv6_cidr: v.get_str("ipv6_cidr").unwrap_or("").trim().to_string(),
+            mtu: v.get_u64("mtu").unwrap_or(1500) as u32,
+            enabled: v.get_bool("enabled").unwrap_or(true),
+            description: v.get_str("description").unwrap_or("").trim().to_string(),
+        };
+        c.validate()?;
+        Ok(c)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        validate_interface_name(&self.name).map_err(|e| format!("{e:?}"))?;
+        if matches!(self.name.as_str(), "lo" | "ens18" | "eth0") {
+            return Err("cannot use protected system interface name for bridge".into());
+        }
+        for m in &self.members {
+            validate_interface_name(m).map_err(|e| format!("{e:?}"))?;
+        }
+        if !self.ipv4_cidr.is_empty() {
+            parse_cidr_or_ip(&self.ipv4_cidr).map_err(|_| "invalid bridge IPv4 CIDR".to_string())?;
+        }
+        if !self.ipv6_cidr.is_empty() {
+            parse_cidr_or_ip(&self.ipv6_cidr).map_err(|_| "invalid bridge IPv6 CIDR".to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn to_json(&self) -> Value {
+        obj(vec![
+            ("name", Value::String(self.name.clone())),
+            ("members", Value::Array(self.members.iter().map(|s| Value::String(s.clone())).collect())),
+            ("stp", Value::Bool(self.stp)),
+            ("ipv4_cidr", Value::String(self.ipv4_cidr.clone())),
+            ("ipv6_cidr", Value::String(self.ipv6_cidr.clone())),
+            ("mtu", Value::Number(self.mtu as f64)),
+            ("enabled", Value::Bool(self.enabled)),
+            ("description", Value::String(self.description.clone())),
+        ])
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct BondConfig {
+    pub name: String,
+    pub members: Vec<String>,
+    pub mode: String,
+    pub primary: String,
+    pub miimon_ms: u32,
+    pub xmit_hash_policy: String,
+    pub ipv4_cidr: String,
+    pub mtu: u32,
+    pub enabled: bool,
+    pub description: String,
+}
+
+impl BondConfig {
+    pub fn from_json(v: &Value) -> Result<Self, String> {
+        let members = v
+            .get("members")
+            .and_then(|x| x.as_array())
+            .map(|a| a.iter().filter_map(|s| s.as_str().map(|t| t.trim().to_string())).filter(|s| !s.is_empty()).collect())
+            .unwrap_or_default();
+        let mode = v.get_str("mode").unwrap_or("active-backup").trim().to_string();
+        let c = Self {
+            name: v.get_str("name").unwrap_or("").trim().to_string(),
+            members,
+            mode,
+            primary: v.get_str("primary").unwrap_or("").trim().to_string(),
+            miimon_ms: v.get_u64("miimon_ms").unwrap_or(100) as u32,
+            xmit_hash_policy: v.get_str("xmit_hash_policy").unwrap_or("layer3+4").trim().to_string(),
+            ipv4_cidr: v.get_str("ipv4_cidr").or_else(|| v.get_str("address_cidr")).unwrap_or("").trim().to_string(),
+            mtu: v.get_u64("mtu").unwrap_or(1500) as u32,
+            enabled: v.get_bool("enabled").unwrap_or(true),
+            description: v.get_str("description").unwrap_or("").trim().to_string(),
+        };
+        c.validate()?;
+        Ok(c)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        validate_interface_name(&self.name).map_err(|e| format!("{e:?}"))?;
+        if !matches!(self.mode.as_str(), "active-backup" | "802.3ad" | "balance-rr" | "balance-xor") {
+            return Err("unsupported bond mode".into());
+        }
+        for m in &self.members {
+            validate_interface_name(m).map_err(|e| format!("{e:?}"))?;
+        }
+        if !self.primary.is_empty() {
+            validate_interface_name(&self.primary).map_err(|e| format!("{e:?}"))?;
+        }
+        if !self.ipv4_cidr.is_empty() {
+            parse_cidr_or_ip(&self.ipv4_cidr).map_err(|_| "invalid bond IPv4 CIDR".to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn to_json(&self) -> Value {
+        obj(vec![
+            ("name", Value::String(self.name.clone())),
+            ("members", Value::Array(self.members.iter().map(|s| Value::String(s.clone())).collect())),
+            ("mode", Value::String(self.mode.clone())),
+            ("primary", Value::String(self.primary.clone())),
+            ("miimon_ms", Value::Number(self.miimon_ms as f64)),
+            ("xmit_hash_policy", Value::String(self.xmit_hash_policy.clone())),
+            ("ipv4_cidr", Value::String(self.ipv4_cidr.clone())),
+            ("mtu", Value::Number(self.mtu as f64)),
+            ("enabled", Value::Bool(self.enabled)),
+            ("description", Value::String(self.description.clone())),
+        ])
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct VirtualIpConfig {
+    pub id: String,
+    pub interface: String,
+    pub cidr: String,
+    pub family: String,
+    pub kind: String,
+    pub label: String,
+    pub enabled: bool,
+    pub description: String,
+}
+
+impl VirtualIpConfig {
+    pub fn from_json(v: &Value) -> Result<Self, String> {
+        let iface = v.get_str("interface").unwrap_or("").trim().to_string();
+        let cidr = v.get_str("cidr").unwrap_or("").trim().to_string();
+        let family = if cidr.contains(':') { "ipv6".into() } else { "ipv4".into() };
+        let kind = v
+            .get_str("kind")
+            .map(|s| s.trim().to_lowercase())
+            .filter(|s| matches!(s.as_str(), "alias" | "service_vip" | "ha_vip"))
+            .unwrap_or_else(|| "alias".into());
+        let id = v
+            .get_str("id")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("vip-{}-{}", iface, cidr.replace(['/', ':', '.'], "_")));
+        let c = Self {
+            id,
+            interface: iface,
+            cidr,
+            family,
+            kind,
+            label: v.get_str("label").unwrap_or("").trim().to_string(),
+            enabled: v.get_bool("enabled").unwrap_or(true),
+            description: v.get_str("description").unwrap_or("").trim().to_string(),
+        };
+        c.validate()?;
+        Ok(c)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        validate_interface_name(&self.interface).map_err(|e| format!("{e:?}"))?;
+        if !self.cidr.contains('/') {
+            return Err("Virtual IP must include prefix length (e.g. /32 or /24)".into());
+        }
+        parse_cidr_or_ip(&self.cidr).map_err(|_| "invalid Virtual IP CIDR".to_string())?;
+        Ok(())
+    }
+
+    pub fn to_json(&self) -> Value {
+        obj(vec![
+            ("id", Value::String(self.id.clone())),
+            ("interface", Value::String(self.interface.clone())),
+            ("cidr", Value::String(self.cidr.clone())),
+            ("family", Value::String(self.family.clone())),
+            ("kind", Value::String(self.kind.clone())),
+            ("label", Value::String(self.label.clone())),
+            ("enabled", Value::Bool(self.enabled)),
+            ("description", Value::String(self.description.clone())),
+        ])
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct PbrRuleConfig {
+    pub id: String,
+    pub priority: u32,
+    pub src: String,
+    pub dst: String,
+    pub iif: String,
+    pub table: u32,
+    pub gateway: String,
+    pub interface: String,
+    pub enabled: bool,
+    pub description: String,
+}
+
+impl PbrRuleConfig {
+    pub fn from_json(v: &Value) -> Result<Self, String> {
+        let priority = v.get_u64("priority").unwrap_or(1000) as u32;
+        let table = v.get_u64("table").unwrap_or(100) as u32;
+        let id = v
+            .get_str("id")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("pbr-{priority}-t{table}"));
+        let c = Self {
+            id,
+            priority,
+            src: v.get_str("src").unwrap_or("").trim().to_string(),
+            dst: v.get_str("dst").unwrap_or("").trim().to_string(),
+            iif: v.get_str("iif").unwrap_or("").trim().to_string(),
+            table,
+            gateway: v.get_str("gateway").unwrap_or("").trim().to_string(),
+            interface: v.get_str("interface").unwrap_or("").trim().to_string(),
+            enabled: v.get_bool("enabled").unwrap_or(true),
+            description: v.get_str("description").unwrap_or("").trim().to_string(),
+        };
+        c.validate()?;
+        Ok(c)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if !(100..=32000).contains(&self.priority) {
+            return Err("PBR priority must be between 100 and 32000".into());
+        }
+        if !(100..=252).contains(&self.table) {
+            return Err("PBR routing table ID must be between 100 and 252".into());
+        }
+        if self.src.is_empty() && self.dst.is_empty() && self.iif.is_empty() {
+            return Err("PBR rule requires src, dst, or iif selector".into());
+        }
+        if !self.src.is_empty() {
+            parse_cidr_or_ip(&self.src).map_err(|_| "invalid PBR source CIDR".to_string())?;
+        }
+        if !self.dst.is_empty() {
+            parse_cidr_or_ip(&self.dst).map_err(|_| "invalid PBR destination CIDR".to_string())?;
+        }
+        if !self.iif.is_empty() {
+            validate_interface_name(&self.iif).map_err(|e| format!("{e:?}"))?;
+        }
+        if !self.gateway.is_empty() {
+            let _: IpAddr = self.gateway.parse().map_err(|_| "invalid PBR gateway IP".to_string())?;
+        }
+        if !self.interface.is_empty() {
+            validate_interface_name(&self.interface).map_err(|e| format!("{e:?}"))?;
+        }
+        Ok(())
+    }
+
+    pub fn to_json(&self) -> Value {
+        obj(vec![
+            ("id", Value::String(self.id.clone())),
+            ("priority", Value::Number(self.priority as f64)),
+            ("src", Value::String(self.src.clone())),
+            ("dst", Value::String(self.dst.clone())),
+            ("iif", Value::String(self.iif.clone())),
+            ("table", Value::Number(self.table as f64)),
+            ("gateway", Value::String(self.gateway.clone())),
+            ("interface", Value::String(self.interface.clone())),
+            ("enabled", Value::Bool(self.enabled)),
+            ("description", Value::String(self.description.clone())),
+        ])
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct GatewayGroup {
+    pub id: String,
+    pub name: String,
+    pub mode: String,
+    pub gateways: Vec<String>,
+    pub description: String,
+}
+
+impl GatewayGroup {
+    pub fn from_json(v: &Value) -> Result<Self, String> {
+        let name = v.get_str("name").unwrap_or("").trim().to_string();
+        if name.is_empty() {
+            return Err("gateway group name is required".into());
+        }
+        let mode = if v.get_str("mode").unwrap_or("failover") == "load_balance" {
+            "load_balance".into()
+        } else {
+            "failover".into()
+        };
+        let gateways = v
+            .get("gateways")
+            .and_then(|x| x.as_array())
+            .map(|a| a.iter().filter_map(|s| s.as_str().map(|t| t.trim().to_string())).filter(|s| !s.is_empty()).collect())
+            .unwrap_or_default();
+        let id = v
+            .get_str("id")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("gwg-{}", name.to_lowercase().replace(' ', "-")));
+        Ok(Self {
+            id,
+            name,
+            mode,
+            gateways,
+            description: v.get_str("description").unwrap_or("").trim().to_string(),
+        })
+    }
+
+    pub fn to_json(&self) -> Value {
+        obj(vec![
+            ("id", Value::String(self.id.clone())),
+            ("name", Value::String(self.name.clone())),
+            ("mode", Value::String(self.mode.clone())),
+            ("gateways", Value::Array(self.gateways.iter().map(|s| Value::String(s.clone())).collect())),
+            ("description", Value::String(self.description.clone())),
+        ])
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DynamicRoutingConfig {
+    pub enabled: bool,
+    pub router_id: String,
+    pub ospf_enabled: bool,
+    pub ospf_area: String,
+    pub ospf_networks: Vec<String>,
+    pub ospf_passive_default: bool,
+    pub bgp_enabled: bool,
+    pub bgp_asn: u32,
+    pub bgp_neighbors: Vec<String>,
+    pub bgp_networks: Vec<String>,
+    pub redistribute_connected: bool,
+    pub redistribute_static: bool,
+}
+
+impl Default for DynamicRoutingConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            router_id: String::new(),
+            ospf_enabled: false,
+            ospf_area: "0.0.0.0".into(),
+            ospf_networks: Vec::new(),
+            ospf_passive_default: true,
+            bgp_enabled: false,
+            bgp_asn: 65000,
+            bgp_neighbors: Vec::new(),
+            bgp_networks: Vec::new(),
+            redistribute_connected: false,
+            redistribute_static: false,
+        }
+    }
+}
+
+impl DynamicRoutingConfig {
+    pub fn from_json(v: &Value) -> Result<Self, String> {
+        let arr = |k: &str| -> Vec<String> {
+            v.get(k)
+                .and_then(|x| x.as_array())
+                .map(|a| a.iter().filter_map(|s| s.as_str().map(|t| t.trim().to_string())).filter(|s| !s.is_empty()).collect())
+                .unwrap_or_default()
+        };
+        let c = Self {
+            enabled: v.get_bool("enabled").unwrap_or(false),
+            router_id: v.get_str("router_id").unwrap_or("").trim().to_string(),
+            ospf_enabled: v.get_bool("ospf_enabled").unwrap_or(false),
+            ospf_area: v.get_str("ospf_area").unwrap_or("0.0.0.0").trim().to_string(),
+            ospf_networks: arr("ospf_networks"),
+            ospf_passive_default: v.get_bool("ospf_passive_default").unwrap_or(true),
+            bgp_enabled: v.get_bool("bgp_enabled").unwrap_or(false),
+            bgp_asn: v.get_u64("bgp_asn").unwrap_or(65000) as u32,
+            bgp_neighbors: arr("bgp_neighbors"),
+            bgp_networks: arr("bgp_networks"),
+            redistribute_connected: v.get_bool("redistribute_connected").unwrap_or(false),
+            redistribute_static: v.get_bool("redistribute_static").unwrap_or(false),
+        };
+        if !c.router_id.is_empty() {
+            let _: std::net::Ipv4Addr = c.router_id.parse().map_err(|_| "invalid router_id IPv4".to_string())?;
+        }
+        for n in &c.ospf_networks {
+            parse_cidr_or_ip(n).map_err(|_| format!("invalid OSPF network '{n}'"))?;
+        }
+        for n in &c.bgp_networks {
+            parse_cidr_or_ip(n).map_err(|_| format!("invalid BGP network '{n}'"))?;
+        }
+        Ok(c)
+    }
+
+    pub fn render_frr_conf(&self) -> String {
+        let mut out = String::from("! Managed by AEGIS (FRRouting)\nfrr defaults traditional\nservice integrated-vtysh-config\n!\n");
+        if !self.enabled {
+            out.push_str("! Dynamic routing disabled by administrator\n");
+            return out;
+        }
+        if self.ospf_enabled {
+            out.push_str("router ospf\n");
+            if !self.router_id.is_empty() {
+                out.push_str(&format!(" ospf router-id {}\n", self.router_id));
+            }
+            if self.ospf_passive_default {
+                out.push_str(" passive-interface default\n");
+            }
+            for net in &self.ospf_networks {
+                out.push_str(&format!(" network {net} area {}\n", self.ospf_area));
+            }
+            if self.redistribute_connected {
+                out.push_str(" redistribute connected\n");
+            }
+            if self.redistribute_static {
+                out.push_str(" redistribute static\n");
+            }
+            out.push_str("!\n");
+        }
+        if self.bgp_enabled {
+            out.push_str(&format!("router bgp {}\n", self.bgp_asn));
+            if !self.router_id.is_empty() {
+                out.push_str(&format!(" bgp router-id {}\n", self.router_id));
+            }
+            out.push_str(" bgp ebgp-requires-policy\n");
+            for nb in &self.bgp_neighbors {
+                if let Some((ip, asn)) = nb.split_once('@') {
+                    out.push_str(&format!(" neighbor {ip} remote-as {asn}\n"));
+                }
+            }
+            out.push_str(" address-family ipv4 unicast\n");
+            for net in &self.bgp_networks {
+                out.push_str(&format!("  network {net}\n"));
+            }
+            if self.redistribute_connected {
+                out.push_str("  redistribute connected\n");
+            }
+            if self.redistribute_static {
+                out.push_str("  redistribute static\n");
+            }
+            out.push_str(" exit-address-family\n!\n");
+        }
+        out
+    }
+
+    pub fn to_json(&self) -> Value {
+        let arr = |v: &[String]| Value::Array(v.iter().map(|s| Value::String(s.clone())).collect());
+        obj(vec![
+            ("enabled", Value::Bool(self.enabled)),
+            ("router_id", Value::String(self.router_id.clone())),
+            ("ospf_enabled", Value::Bool(self.ospf_enabled)),
+            ("ospf_area", Value::String(self.ospf_area.clone())),
+            ("ospf_networks", arr(&self.ospf_networks)),
+            ("ospf_passive_default", Value::Bool(self.ospf_passive_default)),
+            ("bgp_enabled", Value::Bool(self.bgp_enabled)),
+            ("bgp_asn", Value::Number(self.bgp_asn as f64)),
+            ("bgp_neighbors", arr(&self.bgp_neighbors)),
+            ("bgp_networks", arr(&self.bgp_networks)),
+            ("redistribute_connected", Value::Bool(self.redistribute_connected)),
+            ("redistribute_static", Value::Bool(self.redistribute_static)),
+            ("frr_installed", Value::Bool(Path::new("/usr/bin/vtysh").exists() || Path::new("/usr/sbin/bgpd").exists())),
+        ])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1082,5 +1633,60 @@ mod tests {
             ("monitor_target", Value::String("1.1.1.1:443".into())),
         ])).unwrap();
         assert_eq!(gw_ok.family, "ipv4");
+    }
+
+    #[test]
+    fn validates_vlan_bridge_bond_vip_pbr_and_frr() {
+        let v1 = VlanConfig::from_json(&obj(vec![
+            ("parent_if", Value::String("eth1".into())),
+            ("vlan_id", Value::Number(100.0)),
+            ("ipv4_cidr", Value::String("10.100.0.1/24".into())),
+        ])).unwrap();
+        assert_eq!(v1.name, "eth1.100");
+        assert!(v1.validate(&[v1.clone()]).is_ok());
+
+        let br = BridgeConfig::from_json(&obj(vec![
+            ("name", Value::String("br0".into())),
+            ("members", Value::Array(vec![Value::String("eth1".into()), Value::String("eth2".into())])),
+            ("stp", Value::Bool(true)),
+        ])).unwrap();
+        assert!(br.stp);
+
+        let bd = BondConfig::from_json(&obj(vec![
+            ("name", Value::String("bond0".into())),
+            ("mode", Value::String("802.3ad".into())),
+            ("members", Value::Array(vec![Value::String("eth1".into())])),
+        ])).unwrap();
+        assert_eq!(bd.mode, "802.3ad");
+
+        let vip = VirtualIpConfig::from_json(&obj(vec![
+            ("interface", Value::String("eth0".into())),
+            ("cidr", Value::String("192.168.1.50/32".into())),
+            ("kind", Value::String("ha_vip".into())),
+        ])).unwrap();
+        assert_eq!(vip.kind, "ha_vip");
+
+        let pbr = PbrRuleConfig::from_json(&obj(vec![
+            ("priority", Value::Number(500.0)),
+            ("src", Value::String("10.20.0.0/24".into())),
+            ("table", Value::Number(110.0)),
+            ("gateway", Value::String("192.168.1.1".into())),
+        ])).unwrap();
+        assert_eq!(pbr.table, 110);
+
+        let frr = DynamicRoutingConfig::from_json(&obj(vec![
+            ("enabled", Value::Bool(true)),
+            ("router_id", Value::String("10.0.0.1".into())),
+            ("ospf_enabled", Value::Bool(true)),
+            ("ospf_networks", Value::Array(vec![Value::String("10.10.0.0/24".into())])),
+            ("bgp_enabled", Value::Bool(true)),
+            ("bgp_asn", Value::Number(65100.0)),
+            ("bgp_neighbors", Value::Array(vec![Value::String("192.0.2.2@65200".into())])),
+        ])).unwrap();
+        let conf = frr.render_frr_conf();
+        assert!(conf.contains("router ospf"));
+        assert!(conf.contains("passive-interface default"));
+        assert!(conf.contains("router bgp 65100"));
+        assert!(conf.contains("bgp ebgp-requires-policy"));
     }
 }

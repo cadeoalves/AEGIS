@@ -1336,6 +1336,208 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
                     }
                 }
             }
+            "network_tx_apply" => {
+                let cfg_val = req.get("config").unwrap_or(&req);
+                let timeout_secs = req.get_u64("confirm_timeout_secs").unwrap_or(90).clamp(15, 300);
+                match aegis::network::InterfaceConfig::from_json(cfg_val) {
+                    Err(e) => make_err(e),
+                    Ok(cfg) if cfg.name == "lo" => make_err("loopback interface cannot be modified"),
+                    Ok(cfg) => {
+                        if let Err(e) = cfg.validate(&[]) {
+                            make_err(e)
+                        } else {
+                            let rb_dir = std::path::Path::new("/var/lib/aegis/network_rollback");
+                            let _ = std::fs::create_dir_all(rb_dir);
+                            let ifd_dir = std::path::Path::new("/etc/network/interfaces.d");
+                            let _ = std::fs::create_dir_all(ifd_dir);
+                            let cfg_path = ifd_dir.join(format!("aegis-{}.cfg", cfg.name));
+                            let bak_path = rb_dir.join(format!("aegis-{}.cfg.bak", cfg.name));
+                            let prev_exists = cfg_path.exists();
+                            if prev_exists {
+                                let _ = std::fs::copy(&cfg_path, &bak_path);
+                            } else {
+                                let _ = std::fs::remove_file(&bak_path);
+                            }
+                            let meta = obj(vec![
+                                ("interface", Value::String(cfg.name.clone())),
+                                ("prev_exists", Value::Bool(prev_exists)),
+                                ("timestamp", Value::Number(aegis::auth::now_epoch() as f64)),
+                            ]);
+                            let _ = aegis::store::atomic_write_file(&rb_dir.join("last.json"), meta.to_json_string().as_bytes(), Some(0o600));
+                            let rendered = aegis::network::render_ifupdown_iface(&cfg, &[]).unwrap_or_default();
+                            if let Err(e) = aegis::store::atomic_write_file(&cfg_path, rendered.as_bytes(), Some(0o644)) {
+                                make_err(format!("write failed: {e}"))
+                            } else {
+                                let _ = std::process::Command::new("/usr/sbin/ip").args(["link", "set", "dev", &cfg.name, "mtu", &cfg.mtu.to_string(), if cfg.enabled { "up" } else { "down" }]).output();
+                                if cfg.enabled && cfg.ipv4_mode == "static" {
+                                    let _ = std::process::Command::new("/usr/sbin/ip").args(["-4", "addr", "flush", "dev", &cfg.name]).output();
+                                    for c in &cfg.ipv4_addresses {
+                                        let _ = std::process::Command::new("/usr/sbin/ip").args(["addr", "add", c, "dev", &cfg.name]).output();
+                                    }
+                                }
+                                let now = aegis::auth::now_epoch();
+                                let exp = now + timeout_secs;
+                                let tx_id = format!("tx-{now}-{}", cfg.name);
+                                let tx_p = rb_dir.join("tx.json");
+                                let tx_obj = obj(vec![
+                                    ("tx_id", Value::String(tx_id.clone())),
+                                    ("interface", Value::String(cfg.name.clone())),
+                                    ("status", Value::String("awaiting_confirm".into())),
+                                    ("started_at", Value::Number(now as f64)),
+                                    ("expires_at", Value::Number(exp as f64)),
+                                    ("confirm_timeout_secs", Value::Number(timeout_secs as f64)),
+                                    ("prev_exists", Value::Bool(prev_exists)),
+                                ]);
+                                let _ = aegis::store::atomic_write_file(&tx_p, tx_obj.to_json_string().as_bytes(), Some(0o600));
+                                let ifname_w = cfg.name.clone();
+                                std::thread::spawn(move || {
+                                    loop {
+                                        std::thread::sleep(std::time::Duration::from_secs(1));
+                                        let Ok(raw) = std::fs::read_to_string("/var/lib/aegis/network_rollback/tx.json") else { break; };
+                                        let Ok(cur) = aegis::json::parse(&raw) else { break; };
+                                        if cur.get_str("tx_id") != Some(tx_id.as_str()) { break; }
+                                        if cur.get_str("status") != Some("awaiting_confirm") { break; }
+                                        if aegis::auth::now_epoch() >= exp {
+                                            let cp = std::path::Path::new("/etc/network/interfaces.d").join(format!("aegis-{ifname_w}.cfg"));
+                                            let bp = std::path::Path::new("/var/lib/aegis/network_rollback").join(format!("aegis-{ifname_w}.cfg.bak"));
+                                            if prev_exists && bp.exists() {
+                                                let _ = std::fs::copy(&bp, &cp);
+                                                let _ = std::process::Command::new("ifdown").arg(&ifname_w).output();
+                                                let _ = std::process::Command::new("ifup").arg(&ifname_w).output();
+                                            } else {
+                                                let _ = std::fs::remove_file(&cp);
+                                                let _ = std::process::Command::new("/usr/sbin/ip").args(["-4", "addr", "flush", "dev", &ifname_w]).output();
+                                            }
+                                            let rb = obj(vec![
+                                                ("tx_id", Value::String(tx_id)),
+                                                ("interface", Value::String(ifname_w)),
+                                                ("status", Value::String("rolled_back".into())),
+                                                ("started_at", Value::Number(now as f64)),
+                                                ("expires_at", Value::Number(exp as f64)),
+                                                ("confirm_timeout_secs", Value::Number(timeout_secs as f64)),
+                                            ]);
+                                            let _ = aegis::store::atomic_write_file(std::path::Path::new("/var/lib/aegis/network_rollback/tx.json"), rb.to_json_string().as_bytes(), Some(0o600));
+                                            break;
+                                        }
+                                    }
+                                });
+                                st.audit.record(cid, "aegis-web", "ipc", "network_tx_apply", &cfg.name, "ok", "awaiting_confirm");
+                                make_ok(tx_obj)
+                            }
+                        }
+                    }
+                }
+            }
+            "network_tx_confirm" => {
+                let tx_p = std::path::Path::new("/var/lib/aegis/network_rollback/tx.json");
+                match std::fs::read_to_string(tx_p).ok().and_then(|s| aegis::json::parse(&s).ok()) {
+                    None => make_err("no active network transaction"),
+                    Some(cur) => {
+                        let ifname = cur.get_str("interface").unwrap_or("").to_string();
+                        let tx_id = cur.get_str("tx_id").unwrap_or("").to_string();
+                        let confirmed = obj(vec![
+                            ("tx_id", Value::String(tx_id)),
+                            ("interface", Value::String(ifname.clone())),
+                            ("status", Value::String("confirmed".into())),
+                            ("confirmed_at", Value::Number(aegis::auth::now_epoch() as f64)),
+                        ]);
+                        let _ = aegis::store::atomic_write_file(tx_p, confirmed.to_json_string().as_bytes(), Some(0o600));
+                        st.audit.record(cid, "aegis-web", "ipc", "network_tx_confirm", &ifname, "ok", "confirmed");
+                        make_ok(confirmed)
+                    }
+                }
+            }
+            "network_tx_status" => {
+                let tx_p = std::path::Path::new("/var/lib/aegis/network_rollback/tx.json");
+                match std::fs::read_to_string(tx_p).ok().and_then(|s| aegis::json::parse(&s).ok()) {
+                    None => make_ok(obj(vec![("status", Value::String("idle".into()))])),
+                    Some(cur) => {
+                        let now = aegis::auth::now_epoch();
+                        let exp = cur.get_u64("expires_at").unwrap_or(0);
+                        let rem = exp.saturating_sub(now);
+                        make_ok(obj(vec![
+                            ("tx_id", Value::String(cur.get_str("tx_id").unwrap_or("").into())),
+                            ("interface", Value::String(cur.get_str("interface").unwrap_or("").into())),
+                            ("status", Value::String(cur.get_str("status").unwrap_or("idle").into())),
+                            ("remaining_secs", Value::Number(rem as f64)),
+                        ]))
+                    }
+                }
+            }
+            "network_vip_apply" => {
+                let action = req.get_str("action").unwrap_or("upsert").trim();
+                let vip_val = req.get("vip").unwrap_or(&req);
+                match aegis::network::VirtualIpConfig::from_json(vip_val) {
+                    Err(e) => make_err(e),
+                    Ok(v) => {
+                        let mut args: Vec<String> = Vec::new();
+                        if v.family == "ipv6" { args.push("-6".into()); }
+                        args.push("addr".into());
+                        args.push(if action == "delete" || !v.enabled { "del".into() } else { "replace".into() });
+                        args.push(v.cidr.clone());
+                        args.push("dev".into());
+                        args.push(v.interface.clone());
+                        if !v.label.is_empty() && action != "delete" && v.family == "ipv4" {
+                            args.push("label".into());
+                            args.push(format!("{}:{}", v.interface, v.label));
+                        }
+                        match std::process::Command::new("/usr/sbin/ip").args(&args).output() {
+                            Ok(o) if o.status.success() || action == "delete" => {
+                                st.audit.record(cid, "aegis-web", "ipc", "network_vip_apply", &v.cidr, "ok", action);
+                                make_ok(obj(vec![("vip", v.to_json()), ("action", Value::String(action.into()))]))
+                            }
+                            Ok(o) => make_err(format!("ip addr failed: {}", String::from_utf8_lossy(&o.stderr).trim())),
+                            Err(e) => make_err(format!("ip spawn failed: {e}")),
+                        }
+                    }
+                }
+            }
+            "network_pbr_apply" => {
+                let action = req.get_str("action").unwrap_or("upsert").trim();
+                let pbr_val = req.get("rule").unwrap_or(&req);
+                match aegis::network::PbrRuleConfig::from_json(pbr_val) {
+                    Err(e) => make_err(e),
+                    Ok(r) => {
+                        let mut args: Vec<String> = vec!["rule".into(), if action == "delete" || !r.enabled { "del".into() } else { "add".into() }];
+                        if !r.src.is_empty() { args.extend(["from".into(), r.src.clone()]); }
+                        if !r.dst.is_empty() { args.extend(["to".into(), r.dst.clone()]); }
+                        if !r.iif.is_empty() { args.extend(["iif".into(), r.iif.clone()]); }
+                        args.extend(["table".into(), r.table.to_string(), "priority".into(), r.priority.to_string()]);
+                        if action != "delete" && r.enabled && !r.gateway.is_empty() {
+                            let mut r_args = vec!["route".into(), "replace".into(), "default".into(), "via".into(), r.gateway.clone()];
+                            if !r.interface.is_empty() { r_args.extend(["dev".into(), r.interface.clone()]); }
+                            r_args.extend(["table".into(), r.table.to_string()]);
+                            let _ = std::process::Command::new("/usr/sbin/ip").args(&r_args).output();
+                        }
+                        match std::process::Command::new("/usr/sbin/ip").args(&args).output() {
+                            Ok(o) if o.status.success() || action == "delete" => {
+                                st.audit.record(cid, "aegis-web", "ipc", "network_pbr_apply", &r.id, "ok", action);
+                                make_ok(obj(vec![("rule", r.to_json()), ("action", Value::String(action.into()))]))
+                            }
+                            Ok(o) => make_err(format!("ip rule failed: {}", String::from_utf8_lossy(&o.stderr).trim())),
+                            Err(e) => make_err(format!("ip rule spawn failed: {e}")),
+                        }
+                    }
+                }
+            }
+            "network_frr_apply" => {
+                match aegis::network::DynamicRoutingConfig::from_json(req.get("config").unwrap_or(&req)) {
+                    Err(e) => make_err(e),
+                    Ok(cfg) => {
+                        let rendered = cfg.render_frr_conf();
+                        if std::path::Path::new("/etc/frr").exists() {
+                            let _ = aegis::store::atomic_write_file(std::path::Path::new("/etc/frr/frr.conf"), rendered.as_bytes(), Some(0o640));
+                            if cfg.enabled {
+                                let _ = std::process::Command::new("systemctl").args(["restart", "frr"]).output();
+                            } else {
+                                let _ = std::process::Command::new("systemctl").args(["stop", "frr"]).output();
+                            }
+                        }
+                        st.audit.record(cid, "aegis-web", "ipc", "network_frr_apply", "frr", "ok", if cfg.enabled { "enabled" } else { "disabled" });
+                        make_ok(obj(vec![("config", cfg.to_json()), ("rendered", Value::String(rendered))]))
+                    }
+                }
+            }
             "apt_ctl" => {
                 const ALLOW_PKGS: &[&str] = &[
                     "mtr-tiny", "vnstat", "lldpd", "tcpdump", "iperf3", "bind9-dnsutils",

@@ -42,6 +42,26 @@ const gwForm = reactive({
 const rtForm = reactive({
   id: '', destination: '', gateway: '', interface: '', family: 'ipv4', metric: 100, table: 'main', description: '', enabled: true,
 })
+const ifaceSearch = ref('')
+const txStatus = ref<any>({ status: 'idle', remaining_secs: 0 })
+let txTimer: any = null
+const vlansList = ref<any[]>([])
+const bridgesList = ref<any[]>([])
+const bondsList = ref<any[]>([])
+const vipsList = ref<any[]>([])
+const pbrList = ref<any[]>([])
+const gwGroups = ref<any[]>([])
+const dynForm = reactive({
+  enabled: false, router_id: '', ospf_enabled: false, ospf_area: '0.0.0.0', ospf_networks: '',
+  ospf_passive_default: true, bgp_enabled: false, bgp_asn: 65000, bgp_neighbors: '', bgp_networks: '',
+  redistribute_connected: false, redistribute_static: false,
+})
+const dynRendered = ref('')
+const vipForm = reactive({ interface: 'ens18', cidr: '', kind: 'alias', label: 'vip0', description: '' })
+const pbrForm = reactive({ priority: 500, src: '', dst: '', iif: '', table: 110, gateway: '', interface: '', description: '' })
+const gwgForm = reactive({ name: 'WAN-FAILOVER', mode: 'failover', gateways: '', description: '' })
+const bondForm = reactive({ name: 'bond0', mode: '802.3ad', members: 'ens19', address_cidr: '', mtu: 1500 })
+const bridgeForm2 = reactive({ name: 'br0', members: '', stp: true, address_cidr: '', mtu: 1500 })
 const natForm = reactive({ id: 'nat-pf-1', kind: 'dnat', protocol: 'tcp', in_interface: '', out_interface: '', src: '', dst_port: 8080, to_addr: '10.200.10.102', to_port: 80, comment: 'lab-pf' })
 const idsRule = ref('')
 const idsPlaceholder = 'drop tcp any any -> any 9999 (msg:"AEGIS"; sid:9000099; rev:1;)'
@@ -52,15 +72,33 @@ const wgOut = ref('')
 
 const ifaceTabs = computed(() => [
   { id: 'overview', label: t('vw_network.tab_iface_overview') },
+  { id: 'assignments', label: t('vw_network.tab_assignments') },
   { id: 'vlans', label: t('vw_network.vlan_title') },
   { id: 'bridges', label: t('vw_network.tab_bridges') },
+  { id: 'bonding', label: t('vw_network.tab_bonding') },
+  { id: 'vips', label: t('vw_network.tab_vips') },
 ])
 
 const routingTabs = computed(() => [
   { id: 'gateways', label: t('vw_network.tab_gateways') },
+  { id: 'groups', label: t('vw_network.tab_gw_groups') },
   { id: 'static', label: t('vw_network.tab_static_routes') },
   { id: 'kernel', label: t('vw_network.tab_kernel_routes') },
+  { id: 'pbr', label: t('vw_network.tab_pbr') },
+  { id: 'dynamic', label: t('vw_network.tab_dynamic') },
 ])
+
+const filteredIfaces = computed(() => {
+  const q = ifaceSearch.value.trim().toLowerCase()
+  const list = data.value?.interfaces || []
+  if (!q) return list
+  return list.filter((i: any) =>
+    (i.name || '').toLowerCase().includes(q) ||
+    (i.role || '').toLowerCase().includes(q) ||
+    (i.description || '').toLowerCase().includes(q) ||
+    (i.ipv4 || []).join(' ').toLowerCase().includes(q)
+  )
+})
 
 function openEditIface(i: any) {
   const c = i.config || {}
@@ -158,6 +196,111 @@ async function applyMultiWan() {
   try {
     await api('/api/v1/sdwan/apply', 'POST', { mode: sdwanMode.value })
     notify(t('vw_network.op_done'), 'ok'); await load()
+  } catch (e: any) { notify(e.message, 'err') }
+}
+
+async function pollTx() {
+  try {
+    const r = await api('/api/v1/network/transactions/status')
+    const d = r.data || r
+    txStatus.value = d
+    if (d.status === 'awaiting_confirm') {
+      if (!txTimer) txTimer = setInterval(pollTx, 2000)
+    } else if (txTimer) {
+      clearInterval(txTimer); txTimer = null
+    }
+  } catch {}
+}
+
+async function saveIfaceTx() {
+  try {
+    const splitCsv = (s: string) => s.split(',').map(x => x.trim()).filter(Boolean)
+    await api('/api/v1/network/transactions/apply', 'POST', {
+      confirm_timeout_secs: 90,
+      config: {
+        ...ifaceForm,
+        ipv4_addresses: splitCsv(ifaceForm.ipv4_addresses),
+        ipv4_dns: splitCsv(ifaceForm.ipv4_dns),
+        ipv6_addresses: splitCsv(ifaceForm.ipv6_addresses),
+        ipv6_dns: splitCsv(ifaceForm.ipv6_dns),
+      },
+    })
+    editingIface.value = null
+    await pollTx()
+    notify(t('vw_network.op_done'), 'ok'); await load()
+  } catch (e: any) { notify(e.message, 'err') }
+}
+
+async function confirmTx() {
+  try {
+    await api('/api/v1/network/transactions/confirm', 'POST', {})
+    await pollTx()
+    notify(t('vw_network.op_done'), 'ok'); await load()
+  } catch (e: any) { notify(e.message, 'err') }
+}
+
+async function saveVip() {
+  try {
+    await api('/api/v1/vips', 'POST', { ...vipForm })
+    vipForm.cidr = ''; notify(t('vw_network.op_done'), 'ok'); await load()
+  } catch (e: any) { notify(e.message, 'err') }
+}
+async function delVip(id: string) {
+  try { await api('/api/v1/vips/delete', 'POST', { id }); notify(t('vw_network.op_done'), 'ok'); await load() }
+  catch (e: any) { notify(e.message, 'err') }
+}
+async function saveBridge2() {
+  try {
+    const members = bridgeForm2.members.split(',').map(x => x.trim()).filter(Boolean)
+    await api('/api/v1/bridges', 'POST', { ...bridgeForm2, members })
+    notify(t('vw_network.op_done'), 'ok'); await load()
+  } catch (e: any) { notify(e.message, 'err') }
+}
+async function delBridge2(name: string) {
+  try { await api('/api/v1/bridges/delete', 'POST', { name }); notify(t('vw_network.op_done'), 'ok'); await load() }
+  catch (e: any) { notify(e.message, 'err') }
+}
+async function saveBond() {
+  try {
+    const members = bondForm.members.split(',').map(x => x.trim()).filter(Boolean)
+    await api('/api/v1/bonds', 'POST', { ...bondForm, members })
+    notify(t('vw_network.op_done'), 'ok'); await load()
+  } catch (e: any) { notify(e.message, 'err') }
+}
+async function delBond(name: string) {
+  try { await api('/api/v1/bonds/delete', 'POST', { name }); notify(t('vw_network.op_done'), 'ok'); await load() }
+  catch (e: any) { notify(e.message, 'err') }
+}
+async function savePbr() {
+  try { await api('/api/v1/pbr', 'POST', { ...pbrForm }); notify(t('vw_network.op_done'), 'ok'); await load() }
+  catch (e: any) { notify(e.message, 'err') }
+}
+async function delPbr(id: string) {
+  try { await api('/api/v1/pbr/delete', 'POST', { id }); notify(t('vw_network.op_done'), 'ok'); await load() }
+  catch (e: any) { notify(e.message, 'err') }
+}
+async function saveGwGroup() {
+  try {
+    const gateways = gwgForm.gateways.split(',').map(x => x.trim()).filter(Boolean)
+    await api('/api/v1/gateway-groups', 'POST', { ...gwgForm, gateways })
+    notify(t('vw_network.op_done'), 'ok'); await load()
+  } catch (e: any) { notify(e.message, 'err') }
+}
+async function delGwGroup(id: string) {
+  try { await api('/api/v1/gateway-groups/delete', 'POST', { id }); notify(t('vw_network.op_done'), 'ok'); await load() }
+  catch (e: any) { notify(e.message, 'err') }
+}
+async function saveDynamicRouting() {
+  try {
+    const splitCsv = (s: string) => s.split(',').map(x => x.trim()).filter(Boolean)
+    const r = await api('/api/v1/routing/dynamic', 'POST', {
+      ...dynForm,
+      ospf_networks: splitCsv(dynForm.ospf_networks),
+      bgp_neighbors: splitCsv(dynForm.bgp_neighbors),
+      bgp_networks: splitCsv(dynForm.bgp_networks),
+    })
+    dynRendered.value = r.rendered || ''
+    notify(t('vw_network.op_done'), 'ok')
   } catch (e: any) { notify(e.message, 'err') }
 }
 
@@ -287,8 +430,39 @@ async function load() {
   loading.value = true; data.value = null; topo.value = null; downloads.value = []
   try {
     const [d, sn] = await Promise.all([api(meta.value.endpoint), (props.moduleId === 'interfaces' || props.moduleId === 'nat' || props.moduleId === 'routing') ? api('/api/v1/asce/snapshot').catch(()=>null) : Promise.resolve(null)]); data.value = d; asceSnap.value = sn
+    if (props.moduleId === 'interfaces') {
+      pollTx()
+      Promise.all([
+        api('/api/v1/vlans').catch(() => ({ vlans: [] })),
+        api('/api/v1/bridges').catch(() => ({ bridges: [] })),
+        api('/api/v1/bonds').catch(() => ({ bonds: [] })),
+        api('/api/v1/vips').catch(() => ({ vips: [] })),
+      ]).then(([vl, br, bd, vp]) => {
+        vlansList.value = vl.vlans || []
+        bridgesList.value = br.bridges || []
+        bondsList.value = bd.bonds || []
+        vipsList.value = vp.vips || []
+      })
+    }
     if (props.moduleId === 'routing') {
       try { const g = await api('/api/v1/gateways'); gateways.value = g.gateways || [] } catch { gateways.value = [] }
+      Promise.all([
+        api('/api/v1/gateway-groups').catch(() => ({ groups: [] })),
+        api('/api/v1/pbr').catch(() => ({ rules: [] })),
+        api('/api/v1/routing/dynamic').catch(() => null),
+      ]).then(([gg, pb, dr]) => {
+        gwGroups.value = gg.groups || []
+        pbrList.value = pb.rules || []
+        if (dr?.config) {
+          Object.assign(dynForm, {
+            ...dr.config,
+            ospf_networks: (dr.config.ospf_networks || []).join(', '),
+            bgp_neighbors: (dr.config.bgp_neighbors || []).join(', '),
+            bgp_networks: (dr.config.bgp_networks || []).join(', '),
+          })
+          dynRendered.value = dr.rendered || ''
+        }
+      })
     }
     if (props.moduleId === 'ipam') {
       try { topo.value = await api('/api/v1/topology') } catch { topo.value = null }
@@ -323,9 +497,17 @@ onMounted(load)
 
     <!-- INTERFACES -->
     <div v-if="moduleId === 'interfaces'" class="card">
+      <div v-if="txStatus?.status === 'awaiting_confirm'" class="notice warn mb-2 flex" style="justify-content:space-between;align-items:center">
+        <span><strong>{{ t('vw_network.tx_banner') }} {{ txStatus.remaining_secs }}s</strong> ({{ txStatus.interface }})</span>
+        <div class="flex" style="gap:6px">
+          <button class="btn btn-sm btn-primary" @click="confirmTx">{{ t('vw_network.btn_tx_confirm') }}</button>
+          <button class="btn btn-sm btn-danger" @click="rollbackIface">{{ t('vw_network.btn_rollback') }}</button>
+        </div>
+      </div>
       <div class="flex flex-wrap mb-2" style="justify-content:space-between;align-items:center;gap:8px">
         <TabBar v-model="ifaceTab" :tabs="ifaceTabs" />
         <div class="flex" style="gap:8px;align-items:center">
+          <input v-model="ifaceSearch" class="input" style="max-width:170px" :placeholder="t('vw_network.search_placeholder')" />
           <StatusPill :label="`Backend: ${data?.backend || 'ifupdown'}`" tone="info" />
           <button v-if="data?.rollback_available" class="btn btn-sm btn-warn" @click="rollbackIface">{{ t('vw_network.btn_rollback') }}</button>
         </div>
@@ -387,28 +569,63 @@ onMounted(load)
         </div>
         <div class="flex" style="gap:8px;justify-content:flex-end">
           <button class="btn btn-sec" @click="editingIface = null">{{ t('vw_network.btn_cancel') }}</button>
+          <button class="btn btn-warn" @click="saveIfaceTx">{{ t('vw_network.btn_tx_apply') }}</button>
           <button class="btn btn-primary" @click="saveIfaceConfig">{{ t('vw_network.btn_apply') }}</button>
         </div>
       </div>
 
-      <div v-if="ifaceTab === 'vlans'" class="flex flex-wrap mb-2" style="gap:6px">
-        <strong style="margin-right:6px">{{ t('vw_network.vlan_title') }}:</strong>
-        <input v-model="vlanForm.parent_if" class="input mono" style="max-width:110px" placeholder="ens19" />
-        <input v-model.number="vlanForm.vlan_id" type="number" class="input mono" style="max-width:85px" />
-        <input v-model="vlanForm.address_cidr" class="input mono" style="max-width:160px" placeholder="10.250.99.1/24" />
-        <button class="btn btn-sm btn-primary" @click="applyVlan('apply')">{{ t('vw_network.vlan_apply') }}</button>
-        <button class="btn btn-sm btn-danger" @click="applyVlan('delete')">{{ t('vw_network.vlan_del') }}</button>
+      <div v-if="ifaceTab === 'vlans'">
+        <div class="flex flex-wrap mb-2" style="gap:6px">
+          <strong style="margin-right:6px">{{ t('vw_network.vlan_title') }}:</strong>
+          <input v-model="vlanForm.parent_if" class="input mono" style="max-width:110px" placeholder="ens19" />
+          <input v-model.number="vlanForm.vlan_id" type="number" class="input mono" style="max-width:85px" />
+          <input v-model="vlanForm.address_cidr" class="input mono" style="max-width:160px" placeholder="10.250.99.1/24" />
+          <button class="btn btn-sm btn-primary" @click="applyVlan('apply')">{{ t('vw_network.vlan_apply') }}</button>
+          <button class="btn btn-sm btn-danger" @click="applyVlan('delete')">{{ t('vw_network.vlan_del') }}</button>
+        </div>
+        <div v-if="vlansList.length" class="tbl-wrap mb-2"><table class="tbl"><thead><tr><th>{{ t('vw_network.col_interface') }}</th><th>Parent</th><th>VLAN ID</th><th>IPv4</th><th>MTU</th></tr></thead><tbody>
+          <tr v-for="v in vlansList" :key="v.name"><td class="mono">{{ v.name }}</td><td class="mono">{{ v.parent_if }}</td><td>{{ v.vlan_id }}</td><td class="mono">{{ v.ipv4_cidr }}</td><td>{{ v.mtu }}</td></tr>
+        </tbody></table></div>
       </div>
-      <div v-else-if="ifaceTab === 'bridges'" class="flex flex-wrap mb-2" style="gap:6px">
-        <select v-model="brForm.kind" class="select" style="max-width:120px"><option value="bridge">Bridge</option><option value="bond">Bond / LAGG</option></select>
-        <input v-model="brForm.name" class="input mono" style="max-width:120px" placeholder="br-lab0" />
-        <select v-if="brForm.kind === 'bond'" v-model="brForm.mode" class="select" style="max-width:140px"><option value="active-backup">active-backup</option><option value="802.3ad">802.3ad</option></select>
-        <input v-model="brForm.address_cidr" class="input mono" style="max-width:160px" placeholder="10.251.10.1/24" />
-        <button class="btn btn-sm btn-primary" @click="applyBridge('apply')">{{ t('vw_network.vlan_apply') }}</button>
-        <button class="btn btn-sm btn-danger" @click="applyBridge('delete')">{{ t('vw_network.vlan_del') }}</button>
+      <div v-else-if="ifaceTab === 'bridges'">
+        <div class="flex flex-wrap mb-2" style="gap:6px;align-items:center">
+          <input v-model="bridgeForm2.name" class="input mono" style="max-width:110px" placeholder="br0" />
+          <input v-model="bridgeForm2.members" class="input mono" style="max-width:160px" placeholder="eth1" />
+          <input v-model="bridgeForm2.address_cidr" class="input mono" style="max-width:150px" placeholder="10.251.10.1/24" />
+          <label class="flex" style="gap:4px"><input type="checkbox" v-model="bridgeForm2.stp" /> STP</label>
+          <button class="btn btn-sm btn-primary" @click="saveBridge2">{{ t('vw_network.btn_apply') }}</button>
+        </div>
+        <div v-if="bridgesList.length" class="tbl-wrap mb-2"><table class="tbl"><thead><tr><th>{{ t('vw_network.col_interface') }}</th><th>Members</th><th>STP</th><th>IPv4</th><th>{{ t('common.actions') }}</th></tr></thead><tbody>
+          <tr v-for="b in bridgesList" :key="b.name"><td class="mono">{{ b.name }}</td><td class="mono">{{ (b.members || []).join(', ') }}</td><td>{{ b.stp ? 'ON' : 'OFF' }}</td><td class="mono">{{ b.ipv4_cidr || '-' }}</td><td><button class="btn btn-sm btn-danger" @click="delBridge2(b.name)">{{ t('common.delete') }}</button></td></tr>
+        </tbody></table></div>
       </div>
-      <div class="tbl-wrap" v-if="(data?.interfaces || []).length"><table class="tbl"><thead><tr><th>{{ t('vw_network.col_interface') }}</th><th>{{ t('vw_network.col_role') }}</th><th>{{ t('vw_network.col_state') }}</th><th>{{ t('vw_network.col_addresses') }}</th><th>MAC / {{ t('vw_network.col_driver') }}</th><th>MTU / {{ t('vw_network.col_speed') }}</th><th>RX / TX ({{ t('vw_network.col_errors') }})</th><th>{{ t('vw_network.col_sync') }}</th><th>{{ t('common.actions') }}</th></tr></thead><tbody>
-        <tr v-for="i in data.interfaces" :key="i.name">
+      <div v-else-if="ifaceTab === 'bonding'">
+        <div class="flex flex-wrap mb-2" style="gap:6px">
+          <input v-model="bondForm.name" class="input mono" style="max-width:110px" placeholder="bond0" />
+          <select v-model="bondForm.mode" class="select" style="max-width:140px"><option value="802.3ad">802.3ad</option><option value="active-backup">active-backup</option><option value="balance-rr">balance-rr</option><option value="balance-xor">balance-xor</option></select>
+          <input v-model="bondForm.members" class="input mono" style="max-width:160px" placeholder="eth1" />
+          <input v-model="bondForm.address_cidr" class="input mono" style="max-width:150px" placeholder="10.252.0.1/24" />
+          <button class="btn btn-sm btn-primary" @click="saveBond">{{ t('vw_network.btn_apply') }}</button>
+        </div>
+        <div v-if="bondsList.length" class="tbl-wrap mb-2"><table class="tbl"><thead><tr><th>{{ t('vw_network.col_interface') }}</th><th>Mode</th><th>Members</th><th>IPv4</th><th>{{ t('common.actions') }}</th></tr></thead><tbody>
+          <tr v-for="b in bondsList" :key="b.name"><td class="mono">{{ b.name }}</td><td>{{ b.mode }}</td><td class="mono">{{ (b.members || []).join(', ') }}</td><td class="mono">{{ b.ipv4_cidr || '-' }}</td><td><button class="btn btn-sm btn-danger" @click="delBond(b.name)">{{ t('common.delete') }}</button></td></tr>
+        </tbody></table></div>
+      </div>
+      <div v-else-if="ifaceTab === 'vips'">
+        <div class="flex flex-wrap mb-2" style="gap:6px">
+          <input v-model="vipForm.interface" class="input mono" style="max-width:100px" placeholder="ens18" />
+          <input v-model="vipForm.cidr" class="input mono" style="max-width:160px" placeholder="10.240.10.50/32" />
+          <select v-model="vipForm.kind" class="select" style="max-width:130px"><option value="alias">IP Alias</option><option value="service_vip">Service VIP</option><option value="ha_vip">HA VIP</option></select>
+          <input v-model="vipForm.label" class="input mono" style="max-width:90px" placeholder="vip0" />
+          <button class="btn btn-sm btn-primary" @click="saveVip">{{ t('vw_network.btn_apply') }}</button>
+        </div>
+        <div v-if="vipsList.length" class="tbl-wrap mb-2"><table class="tbl"><thead><tr><th>{{ t('vw_network.col_interface') }}</th><th>CIDR</th><th>Kind</th><th>Label</th><th>{{ t('common.actions') }}</th></tr></thead><tbody>
+          <tr v-for="v in vipsList" :key="v.id"><td class="mono">{{ v.interface }}</td><td class="mono">{{ v.cidr }}</td><td><StatusPill :label="v.kind" tone="info" /></td><td class="mono">{{ v.label }}</td><td><button class="btn btn-sm btn-danger" @click="delVip(v.id)">{{ t('common.delete') }}</button></td></tr>
+        </tbody></table></div>
+      </div>
+
+      <div class="tbl-wrap" v-if="filteredIfaces.length"><table class="tbl"><thead><tr><th>{{ t('vw_network.col_interface') }}</th><th>{{ t('vw_network.col_role') }}</th><th>{{ t('vw_network.col_state') }}</th><th>{{ t('vw_network.col_addresses') }}</th><th>MAC / {{ t('vw_network.col_driver') }}</th><th>MTU / {{ t('vw_network.col_speed') }}</th><th>RX / TX ({{ t('vw_network.col_errors') }})</th><th>{{ t('vw_network.col_sync') }}</th><th>{{ t('common.actions') }}</th></tr></thead><tbody>
+        <tr v-for="i in filteredIfaces" :key="i.name">
           <td class="mono"><strong>{{ i.name }}</strong><div v-if="i.description" style="font-size:11px;color:var(--text-muted)">{{ i.description }}</div></td>
           <td><StatusPill :label="i.role || 'OTHER'" :tone="i.role === 'WAN' || i.role === 'WAN2' ? 'warn' : (i.role === 'MGMT' ? 'info' : 'ok')" /></td>
           <td><StatusPill :label="i.state || i.operstate || 'unknown'" :tone="(i.state || i.operstate) === 'up' || (i.state || i.operstate) === 'UP' ? 'ok' : 'warn'" /></td>
@@ -686,6 +903,57 @@ onMounted(load)
           </tr>
         </tbody></table></div>
         <div v-else class="empty">{{ t('vw_network.empty_routes') }}</div>
+      </div>
+
+      <!-- GATEWAY GROUPS TAB -->
+      <div v-else-if="routingTab === 'groups'">
+        <div class="flex flex-wrap mb-2" style="gap:6px">
+          <input v-model="gwgForm.name" class="input" style="max-width:140px" placeholder="WAN-FAILOVER" />
+          <select v-model="gwgForm.mode" class="select" style="max-width:140px"><option value="failover">Failover</option><option value="load_balance">Load Balance</option></select>
+          <input v-model="gwgForm.gateways" class="input mono" style="max-width:200px" placeholder="gw1" />
+          <button class="btn btn-sm btn-primary" @click="saveGwGroup">{{ t('vw_network.btn_apply') }}</button>
+        </div>
+        <div v-if="gwGroups.length" class="tbl-wrap"><table class="tbl"><thead><tr><th>{{ t('vw_network.col_name') }}</th><th>Mode</th><th>Gateways</th><th>{{ t('common.actions') }}</th></tr></thead><tbody>
+          <tr v-for="g in gwGroups" :key="g.id"><td><strong>{{ g.name }}</strong></td><td>{{ g.mode }}</td><td class="mono">{{ (g.gateways || []).join(', ') }}</td><td><button class="btn btn-sm btn-danger" @click="delGwGroup(g.id)">{{ t('common.delete') }}</button></td></tr>
+        </tbody></table></div>
+      </div>
+
+      <!-- PBR TAB -->
+      <div v-else-if="routingTab === 'pbr'">
+        <div class="flex flex-wrap mb-2" style="gap:6px">
+          <input v-model.number="pbrForm.priority" type="number" class="input mono" style="max-width:85px" placeholder="500" />
+          <input v-model="pbrForm.src" class="input mono" style="max-width:140px" placeholder="10.20.0.0/24" />
+          <input v-model="pbrForm.dst" class="input mono" style="max-width:140px" placeholder="0.0.0.0/0" />
+          <input v-model.number="pbrForm.table" type="number" class="input mono" style="max-width:80px" placeholder="110" />
+          <input v-model="pbrForm.gateway" class="input mono" style="max-width:135px" placeholder="192.168.1.1" />
+          <input v-model="pbrForm.interface" class="input mono" style="max-width:95px" placeholder="ens19" />
+          <button class="btn btn-sm btn-primary" @click="savePbr">{{ t('vw_network.btn_apply') }}</button>
+        </div>
+        <div v-if="pbrList.length" class="tbl-wrap"><table class="tbl"><thead><tr><th>Priority</th><th>Source</th><th>Destination</th><th>{{ t('vw_network.col_table') }}</th><th>Gateway</th><th>{{ t('common.actions') }}</th></tr></thead><tbody>
+          <tr v-for="p in pbrList" :key="p.id"><td>{{ p.priority }}</td><td class="mono">{{ p.src || 'any' }}</td><td class="mono">{{ p.dst || 'any' }}</td><td>{{ p.table }}</td><td class="mono">{{ p.gateway || '-' }}</td><td><button class="btn btn-sm btn-danger" @click="delPbr(p.id)">{{ t('common.delete') }}</button></td></tr>
+        </tbody></table></div>
+      </div>
+
+      <!-- DYNAMIC ROUTING (FRR OSPF/BGP) TAB -->
+      <div v-else-if="routingTab === 'dynamic'">
+        <div class="grid g-2 mb-2" style="gap:10px">
+          <div class="card" style="margin:0">
+            <label class="flex mb-2" style="gap:6px"><input type="checkbox" v-model="dynForm.enabled" /> <strong>Enable FRRouting</strong></label>
+            <input v-model="dynForm.router_id" class="input mono mb-2" placeholder="10.0.0.1" />
+            <label class="flex mb-1" style="gap:6px"><input type="checkbox" v-model="dynForm.ospf_enabled" /> OSPF</label>
+            <input v-model="dynForm.ospf_area" class="input mono mb-2" placeholder="0.0.0.0" />
+            <input v-model="dynForm.ospf_networks" class="input mono mb-2" placeholder="10.10.0.0/24" />
+            <label class="flex mb-1" style="gap:6px"><input type="checkbox" v-model="dynForm.bgp_enabled" /> BGP</label>
+            <input v-model.number="dynForm.bgp_asn" type="number" class="input mono mb-2" placeholder="65000" />
+            <input v-model="dynForm.bgp_neighbors" class="input mono mb-2" placeholder="192.0.2.2@65200" />
+            <input v-model="dynForm.bgp_networks" class="input mono mb-2" placeholder="10.10.0.0/24" />
+            <button class="btn btn-sm btn-primary" @click="saveDynamicRouting">{{ t('vw_network.btn_apply') }}</button>
+          </div>
+          <div class="card" style="margin:0">
+            <strong style="display:block;margin-bottom:6px">frr.conf</strong>
+            <pre class="raw-code" style="max-height:260px;overflow:auto">{{ dynRendered }}</pre>
+          </div>
+        </div>
       </div>
 
       <!-- KERNEL ROUTING TABLE TAB -->

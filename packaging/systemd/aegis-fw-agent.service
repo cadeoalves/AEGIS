@@ -24,7 +24,7 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/var/lib/aegis/firewall -/var/lib/aegis/backups -/var/lib/aegis/active_defense -/var/lib/aegis/adaptive_defense -/var/lib/aegis/endpoint_guardian -/var/lib/aegis/omnidefense -/var/lib/aegis/tunnel_guardian -/var/lib/aegis/dns_shield -/var/lib/aegis/content_shield -/var/lib/aegis/browser_shield -/var/lib/aegis/vpn -/var/lib/aegis/suricata -/var/lib/aegis/lb -/var/lib/aegis/network_rollback /run/aegis -/etc/dnsmasq.d -/etc/unbound/unbound.conf.d -/etc/chrony/conf.d -/var/lib/aegis/captures -/etc/radvd.conf -/etc/systemd/network -/etc/network/interfaces.d -/etc/network/interfaces -/etc/wireguard -/etc/haproxy -/etc/default/haproxy
+ReadWritePaths=/var/lib/aegis/firewall -/var/lib/aegis/backups -/var/lib/aegis/active_defense -/var/lib/aegis/adaptive_defense -/var/lib/aegis/endpoint_guardian -/var/lib/aegis/omnidefense -/var/lib/aegis/tunnel_guardian -/var/lib/aegis/dns_shield -/var/lib/aegis/content_shield -/var/lib/aegis/browser_shield -/var/lib/aegis/vpn -/var/lib/aegis/suricata -/var/lib/aegis/lb -/var/lib/aegis/network_rollback /run/aegis -/etc/dnsmasq.d -/etc/unbound/unbound.conf.d -/etc/chrony/conf.d -/var/lib/aegis/captures -/etc/radvd.conf -/etc/systemd/network -/etc/network/interfaces.d -/etc/network/interfaces -/etc/frr -/etc/wireguard -/etc/haproxy -/etc/default/haproxy
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_DAC_OVERRIDE
 AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
 
