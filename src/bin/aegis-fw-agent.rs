@@ -1378,6 +1378,7 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
                                 let now = aegis::auth::now_epoch();
                                 let exp = now + timeout_secs;
                                 let tx_id = format!("tx-{now}-{}", cfg.name);
+                                let boot_id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default().trim().to_string();
                                 let tx_p = rb_dir.join("tx.json");
                                 let tx_obj = obj(vec![
                                     ("tx_id", Value::String(tx_id.clone())),
@@ -1387,40 +1388,10 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
                                     ("expires_at", Value::Number(exp as f64)),
                                     ("confirm_timeout_secs", Value::Number(timeout_secs as f64)),
                                     ("prev_exists", Value::Bool(prev_exists)),
+                                    ("boot_id", Value::String(boot_id)),
                                 ]);
                                 let _ = aegis::store::atomic_write_file(&tx_p, tx_obj.to_json_string().as_bytes(), Some(0o600));
-                                let ifname_w = cfg.name.clone();
-                                std::thread::spawn(move || {
-                                    loop {
-                                        std::thread::sleep(std::time::Duration::from_secs(1));
-                                        let Ok(raw) = std::fs::read_to_string("/var/lib/aegis/network_rollback/tx.json") else { break; };
-                                        let Ok(cur) = aegis::json::parse(&raw) else { break; };
-                                        if cur.get_str("tx_id") != Some(tx_id.as_str()) { break; }
-                                        if cur.get_str("status") != Some("awaiting_confirm") { break; }
-                                        if aegis::auth::now_epoch() >= exp {
-                                            let cp = std::path::Path::new("/etc/network/interfaces.d").join(format!("aegis-{ifname_w}.cfg"));
-                                            let bp = std::path::Path::new("/var/lib/aegis/network_rollback").join(format!("aegis-{ifname_w}.cfg.bak"));
-                                            if prev_exists && bp.exists() {
-                                                let _ = std::fs::copy(&bp, &cp);
-                                                let _ = std::process::Command::new("ifdown").arg(&ifname_w).output();
-                                                let _ = std::process::Command::new("ifup").arg(&ifname_w).output();
-                                            } else {
-                                                let _ = std::fs::remove_file(&cp);
-                                                let _ = std::process::Command::new("/usr/sbin/ip").args(["-4", "addr", "flush", "dev", &ifname_w]).output();
-                                            }
-                                            let rb = obj(vec![
-                                                ("tx_id", Value::String(tx_id)),
-                                                ("interface", Value::String(ifname_w)),
-                                                ("status", Value::String("rolled_back".into())),
-                                                ("started_at", Value::Number(now as f64)),
-                                                ("expires_at", Value::Number(exp as f64)),
-                                                ("confirm_timeout_secs", Value::Number(timeout_secs as f64)),
-                                            ]);
-                                            let _ = aegis::store::atomic_write_file(std::path::Path::new("/var/lib/aegis/network_rollback/tx.json"), rb.to_json_string().as_bytes(), Some(0o600));
-                                            break;
-                                        }
-                                    }
-                                });
+                                spawn_tx_watchdog(tx_id, cfg.name.clone(), now, exp, timeout_secs, prev_exists);
                                 st.audit.record(cid, "aegis-web", "ipc", "network_tx_apply", &cfg.name, "ok", "awaiting_confirm");
                                 make_ok(tx_obj)
                             }
@@ -1734,6 +1705,67 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
     let _ = writeln!(stream, "{}", resp.to_json_string());
 }
 
+fn execute_tx_rollback(tx_id: &str, ifname: &str, now: u64, exp: u64, timeout_secs: u64, prev_exists: bool) {
+    let cp = std::path::Path::new("/etc/network/interfaces.d").join(format!("aegis-{ifname}.cfg"));
+    let bp = std::path::Path::new("/var/lib/aegis/network_rollback").join(format!("aegis-{ifname}.cfg.bak"));
+    if prev_exists && bp.exists() {
+        let _ = std::fs::copy(&bp, &cp);
+        let _ = std::process::Command::new("ifdown").arg(ifname).output();
+        let _ = std::process::Command::new("ifup").arg(ifname).output();
+    } else {
+        let _ = std::fs::remove_file(&cp);
+        let _ = std::process::Command::new("/usr/sbin/ip").args(["-4", "addr", "flush", "dev", ifname]).output();
+    }
+    let rb = obj(vec![
+        ("tx_id", Value::String(tx_id.into())),
+        ("interface", Value::String(ifname.into())),
+        ("status", Value::String("rolled_back".into())),
+        ("started_at", Value::Number(now as f64)),
+        ("expires_at", Value::Number(exp as f64)),
+        ("confirm_timeout_secs", Value::Number(timeout_secs as f64)),
+    ]);
+    let _ = aegis::store::atomic_write_file(std::path::Path::new("/var/lib/aegis/network_rollback/tx.json"), rb.to_json_string().as_bytes(), Some(0o600));
+}
+
+fn spawn_tx_watchdog(tx_id: String, ifname: String, started_at: u64, exp: u64, timeout_secs: u64, prev_exists: bool) {
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let Ok(raw) = std::fs::read_to_string("/var/lib/aegis/network_rollback/tx.json") else { break; };
+            let Ok(cur) = aegis::json::parse(&raw) else { break; };
+            if cur.get_str("tx_id") != Some(tx_id.as_str()) { break; }
+            if cur.get_str("status") != Some("awaiting_confirm") { break; }
+            if aegis::auth::now_epoch() >= exp {
+                execute_tx_rollback(&tx_id, &ifname, started_at, exp, timeout_secs, prev_exists);
+                break;
+            }
+        }
+    });
+}
+
+fn resume_or_rollback_tx(is_restore: bool) {
+    let Ok(raw) = std::fs::read_to_string("/var/lib/aegis/network_rollback/tx.json") else { return; };
+    let Ok(cur) = aegis::json::parse(&raw) else { return; };
+    if cur.get_str("status") != Some("awaiting_confirm") { return; }
+    let tx_id = cur.get_str("tx_id").unwrap_or("").to_string();
+    let ifname = cur.get_str("interface").unwrap_or("").to_string();
+    if aegis::policy::validate_interface_name(&ifname).is_err() { return; }
+    let started_at = cur.get_u64("started_at").unwrap_or(0);
+    let exp = cur.get_u64("expires_at").unwrap_or(0);
+    let timeout_secs = cur.get_u64("confirm_timeout_secs").unwrap_or(90);
+    let prev_exists = cur.get_bool("prev_exists").unwrap_or(false);
+    let cur_boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default().trim().to_string();
+    let tx_boot = cur.get_str("boot_id").unwrap_or("");
+    let rebooted = !tx_boot.is_empty() && !cur_boot.is_empty() && tx_boot != cur_boot;
+    if rebooted || aegis::auth::now_epoch() >= exp {
+        eprintln!("aegis-fw-agent: rolling back unconfirmed network tx {tx_id} on {ifname} (rebooted={rebooted})");
+        execute_tx_rollback(&tx_id, &ifname, started_at, exp, timeout_secs, prev_exists);
+    } else if !is_restore {
+        eprintln!("aegis-fw-agent: resuming network tx watchdog {tx_id} on {ifname}");
+        spawn_tx_watchdog(tx_id, ifname, started_at, exp, timeout_secs, prev_exists);
+    }
+}
+
 fn main() -> std::io::Result<()> {
     let args: Vec<String> = env::args().collect();
     let state_dir = PathBuf::from(
@@ -1747,6 +1779,7 @@ fn main() -> std::io::Result<()> {
     let audit_path = state_dir.join("fw-agent-audit.jsonl");
 
     if args.get(1).map(String::as_str) == Some("restore") {
+        resume_or_rollback_tx(true);
         let engine = FirewallEngine::new(&state_dir, &table_name);
         let tg_path = std::path::Path::new("/var/lib/aegis/tunnel_guardian/active.nft");
         if let Ok(content) = std::fs::read_to_string(tg_path) {
@@ -1788,6 +1821,7 @@ fn main() -> std::io::Result<()> {
         .and_then(|s| u32::from_str_radix(s.trim_start_matches("0o"), 8).ok())
         .unwrap_or(0o660);
     let _ = fs::set_permissions(&sock_path, fs::Permissions::from_mode(mode));
+    resume_or_rollback_tx(false);
 
     let shared = Arc::new(Mutex::new(AgentState {
         engine: FirewallEngine::new(state_dir, table_name),

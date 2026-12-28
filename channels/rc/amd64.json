@@ -1,14 +1,14 @@
 {
-  "version": "0.9.1-rc.6",
-  "latest_version": "0.9.1-rc.6",
+  "version": "0.9.1-rc.7",
+  "latest_version": "0.9.1-rc.7",
   "channel": "rc",
   "architecture": "amd64",
-  "published_at": 1798457848,
-  "expires_at": 1801049848,
-  "commit": "25738b0",
+  "published_at": 1798458920,
+  "expires_at": 1801050920,
+  "commit": "c16c574",
   "minimum_version": "0.6.0",
   "requires_reboot": false,
-  "manifest_url": "/releases/0.9.1-rc.6/manifest.json",
-  "signature_url": "/releases/0.9.1-rc.6/manifest.sig",
-  "release_notes": "AEGIS v0.9.1-rc.6 (Phase 22.1 Complete Network & Routing Control Plane): 90s transactional apply & independent auto-rollback watchdog, VLANs/Bridges/Bonding/Virtual IPs, Policy-Based Routing (ip rule), FRRouting OSPF/BGP, Gateway Groups, installer-summary import, and 64MB/128MB offline upload support."
+  "manifest_url": "/releases/0.9.1-rc.7/manifest.json",
+  "signature_url": "/releases/0.9.1-rc.7/manifest.sig",
+  "release_notes": "AEGIS v0.9.1-rc.7 (Phase 22.1 Final Operational Acceptance): Full Network & Routing Control Plane, durable reboot-proof 90s transactional rollback, ifupdown consistency, aegis-pkg/aegis-fw-agent auto-enabled on ISO install, 64MB/128MB upload support, and clean-install verified on Proxmox VM 114."
 }
