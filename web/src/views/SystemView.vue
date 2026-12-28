@@ -160,12 +160,6 @@ const updTabs = computed(() => [
   { id: 'diagnostics', label: t('vw_system.upd_tab_diagnostics') },
 ])
 
-const updStages = [
-  'checking_compatibility', 'downloading', 'verifying_package', 'creating_backup',
-  'staging_update', 'installing_components', 'migrating_configuration', 'restarting_services',
-  'validating_health', 'validating_connectivity', 'completing_installation'
-]
-
 const noteCategories = computed(() => [
   { key: 'new_features', label: t('vw_system.upd_rn_new') },
   { key: 'improvements', label: t('vw_system.upd_rn_imp') },
@@ -801,11 +795,6 @@ onUnmounted(stopUpdPoll)
           <div><strong>{{ t('vw_system.upd_prog_stage') }}:</strong> <span class="mono">{{ t(`vw_system.upd_st_${progressPhase || 'checking_compatibility'}`) }}</span></div>
           <div><strong>{{ t('vw_system.upd_prog_bytes') }}:</strong> <span class="mono">{{ fmtBytes(data?.progress?.bytes_downloaded) }} / {{ fmtBytes(data?.progress?.bytes_total) }}</span></div>
           <div><strong>{{ t('vw_system.upd_speed') }}:</strong> <span class="mono">{{ fmtBytes(data?.progress?.speed_bps || 0) }}/s</span> <span v-if="data?.progress?.eta_secs !== null && data?.progress?.eta_secs !== undefined" class="mono">({{ t('vw_system.upd_eta') }} {{ data.progress.eta_secs }}s)</span></div>
-        </div>
-        <div class="grid g-4 mb-2" style="gap:4px">
-          <div v-for="(stKey, idx) in updStages" :key="stKey" class="mono" style="font-size:11px;padding:3px 6px;border-radius:4px" :style="{ background: (data?.progress?.stage_index || 0) >= idx + 1 ? 'rgba(37,99,235,0.12)' : 'transparent', fontWeight: (data?.progress?.stage_index || 0) === idx + 1 ? '700' : '400' }">
-            {{ t(`vw_system.upd_st_${stKey}`) }}
-          </div>
         </div>
         <div v-if="data?.progress?.error_details" class="notice err mb-2">{{ data.progress.error_details }}</div>
       </div>

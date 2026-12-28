@@ -1,3 +1,8 @@
+## [0.9.2-rc.10] - 2026-12-28 (EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE)
+
+### Changed
+- **Update Progress UI (`SystemView.vue`):** Removed the redundant 11-step stage grid so update progress streams cleanly into the dark terminal console.
+
 ## [0.9.2-rc.9] - 2026-12-28 (EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE)
 
 ### Changed
