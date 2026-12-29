@@ -1,17 +1,17 @@
 {
-  "version": "1.0.0-rc.5",
-  "latest_version": "1.0.0-rc.5",
+  "version": "1.0.0-rc.6",
+  "latest_version": "1.0.0-rc.6",
   "channel": "rc",
   "architecture": "amd64",
-  "published_at": 1798487207,
-  "expires_at": 1801079207,
-  "commit": "a57e920",
+  "published_at": 1798543784,
+  "expires_at": 1801135784,
+  "commit": "0b9ce08",
   "minimum_version": "0.6.0",
   "requires_reboot": false,
-  "manifest_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.0-rc.5/manifest.json",
-  "signature_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.0-rc.5/manifest.sig",
-  "download_url": "https://github.com/cadeoalves/AEGIS/releases/download/v1.0.0-rc.5/AEGIS-1.0.0-rc.5-amd64.agp",
-  "release_notes": "Independent update tabs, version-aware Web Admin reload, repository IPC and isolated security index refresh. Experimental prerelease.",
-  "manifest_sig_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.0-rc.5/manifest.sig",
-  "sha256": "13d6dfe6dbcd144039f1ae773b953eafec22cb90fd102da85c7981aca6bf5893"
+  "manifest_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.0-rc.6/manifest.json",
+  "signature_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.0-rc.6/manifest.sig",
+  "download_url": "https://github.com/cadeoalves/AEGIS/releases/download/v1.0.0-rc.6/AEGIS-1.0.0-rc.6-amd64.agp",
+  "release_notes": "DHCP service lifecycle and native validation; truthful kernel route/conntrack observation, independent update tabs. Experimental prerelease.",
+  "manifest_sig_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.0-rc.6/manifest.sig",
+  "sha256": "10e8947d093532d86715314735f3b491bb01c1483886f3ad9061364096a9d641"
 }
