@@ -31,7 +31,7 @@ nftables
 iproute2
 systemd-networkd
 unbound
-dnsmasq-base
+dnsmasq
 chrony
 argon2
 sqlite3

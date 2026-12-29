@@ -1,3 +1,11 @@
+## 1.0.0-rc.6 — DHCP and truthful connection observation
+
+- Validate DHCP configuration and run the actual dnsmasq service; stop it on disable.
+- Permit installation of the signed Debian dnsmasq package.
+- Report kernel route lookup and real conntrack observations without inventing per-packet firewall verdicts.
+- Retain the independent update consoles and build-aware Web Admin reload.
+- Lab verification: 126 functional checks, 9 isolated data-plane checks, real DHCP lease on a separate VM. Per-packet trace is not implemented. Experimental prerelease.
+
 ## 1.0.0-rc.3 — Separate update consoles
 
 - Scope AGP controls, progress and logs to AEGIS/offline update tabs.

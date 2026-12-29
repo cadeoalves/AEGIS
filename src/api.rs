@@ -5930,33 +5930,75 @@ fn route_api(
         ("POST", "/api/v1/tools/trace") => {
             if let Err(e) = require_auth(st, req, true) { return e; }
             let Ok(b) = parse_body_json(req) else { return ("400 Bad Request", obj(vec![("error", Value::String("invalid JSON".into()))])); };
-            let src = b.get_str("src").unwrap_or("10.120.1.124");
-            let dst = b.get_str("dst").unwrap_or("10.120.1.104");
-            let port = b.get_u64("port").unwrap_or(443);
+            let src = b.get_str("src").unwrap_or("");
+            let dst = b.get_str("dst").unwrap_or("");
             let proto = b.get_str("protocol").unwrap_or("tcp");
-            let iface = b.get_str("interface").unwrap_or("ens19");
+            let port = b.get_u64("port").unwrap_or(0);
+            let iface = b.get_str("interface").unwrap_or("");
+            let (Ok(src_ip), Ok(dst_ip)) = (src.parse::<std::net::IpAddr>(), dst.parse::<std::net::IpAddr>()) else {
+                return ("400 Bad Request", obj(vec![("error", Value::String("invalid source or destination address".into()))]));
+            };
+            if src_ip.is_ipv4() != dst_ip.is_ipv4() || !matches!(proto, "tcp" | "udp" | "icmp") ||
+                (proto != "icmp" && !(1..=65535).contains(&port)) ||
+                !discover_interfaces().iter().any(|d| d.name == iface) {
+                return ("400 Bad Request", obj(vec![("error", Value::String("invalid address family, protocol, port or ingress interface".into()))]));
+            }
+            // Read-only observation. A routing lookup does not prove a firewall verdict.
+            let family = if src_ip.is_ipv4() { "-4" } else { "-6" };
+            let ipproto = if proto == "icmp" && src_ip.is_ipv6() { "ipv6-icmp" } else { proto };
+            let port_str = port.to_string();
+            let mut args = vec![family, "-j", "route", "get", dst, "from", src, "iif", iface, "ipproto", ipproto];
+            if proto != "icmp" { args.extend(["dport", &port_str]); }
+            let lookup = std::process::Command::new("/usr/sbin/ip").args(&args).output();
+            let (route_result, route_detail) = match lookup {
+                Ok(o) if o.status.success() => ("lookup_ok", String::from_utf8_lossy(&o.stdout).chars().take(2048).collect::<String>()),
+                Ok(o) => ("lookup_failed", String::from_utf8_lossy(&o.stderr).chars().take(512).collect::<String>()),
+                Err(e) => ("unavailable", e.to_string()),
+            };
+            let mut matching = Vec::new();
+            let mut conntrack_available = false;
+            if let Some(ref sock) = st.fw_socket {
+                if let Ok(r) = crate::ipc::call_agent(sock, &obj(vec![
+                    ("op", Value::String("asce_conntrack_list".into())),
+                    ("filter", Value::String(src.into())),
+                    ("limit", Value::Number(200.0)),
+                    ("correlation_id", Value::String(cid.into())),
+                ])) {
+                    let d = r.get("data").unwrap_or(&r);
+                    if let Some(rows) = d.get("connections").and_then(|v| v.as_array()) {
+                        conntrack_available = true;
+                        for row in rows {
+                            let same_ip = |k: &str, ip: std::net::IpAddr| row.get_str(k).and_then(|v| v.parse::<std::net::IpAddr>().ok()) == Some(ip);
+                            let row_protocol = row.get_str("proto").unwrap_or("");
+                            if same_ip("src", src_ip) && same_ip("dst", dst_ip) &&
+                                (row_protocol == proto || (proto == "icmp" && row_protocol == "icmpv6")) &&
+                                (proto == "icmp" || row.get_str("dport").and_then(|p| p.parse::<u64>().ok()) == Some(port)) {
+                                matching.push(row.clone());
+                            }
+                        }
+                    }
+                }
+            }
             let ad = crate::active_defense::ActiveDefenseState::load_from(std::path::Path::new(crate::active_defense::DEFAULT_STATE_PATH));
-            let blocked = ad.blacklist.iter().any(|x| x.ip == src);
-            let whitelisted = ad.is_whitelisted(src);
+            let listed = ad.blacklist.iter().any(|x| x.ip == src);
+            let stage = |n: u64, name: &str, result: &str, detail: String| obj(vec![
+                ("stage", Value::Number(n as f64)), ("name", Value::String(name.into())),
+                ("result", Value::String(result.into())), ("detail", Value::String(detail)),
+            ]);
             let stages = vec![
-                obj(vec![("stage", Value::Number(1.0)), ("name", Value::String("Ingress Interface".into())), ("result", Value::String("matched".into())), ("detail", Value::String(format!("interface={iface}")))]),
-                obj(vec![("stage", Value::Number(2.0)), ("name", Value::String("VLAN / L2".into())), ("result", Value::String("untagged".into())), ("detail", Value::String("No 802.1Q tag specified".into()))]),
-                obj(vec![("stage", Value::Number(3.0)), ("name", Value::String("Routing".into())), ("result", Value::String("local".into())), ("detail", Value::String(format!("dst={dst}")))]),
-                obj(vec![("stage", Value::Number(4.0)), ("name", Value::String("Firewall Policy".into())), ("result", Value::String(if blocked { "drop".into() } else { "evaluate".into() })), ("detail", Value::String(format!("{} rules loaded", st.policy.rules.len())))]),
-                obj(vec![("stage", Value::Number(5.0)), ("name", Value::String("NAT".into())), ("result", Value::String("none".into())), ("detail", Value::String(format!("{} nat rules loaded", st.policy.nat_rules.len())))]),
-                obj(vec![("stage", Value::Number(6.0)), ("name", Value::String("DNS Policy".into())), ("result", Value::String("skipped".into())), ("detail", Value::String("No domain query supplied".into()))]),
-                obj(vec![("stage", Value::Number(7.0)), ("name", Value::String("IDS/IPS (Suricata)".into())), ("result", Value::String("passive".into())), ("detail", Value::String("Inline IPS disabled by default".into()))]),
-                obj(vec![("stage", Value::Number(8.0)), ("name", Value::String("Active Defense / TI".into())), ("result", Value::String(if blocked { "blocked".into() } else if whitelisted { "whitelisted".into() } else { "clean".into() })), ("detail", Value::String(format!("src={src}")))]),
-                obj(vec![("stage", Value::Number(9.0)), ("name", Value::String("AGL Policy".into())), ("result", Value::String("consistent".into())), ("detail", Value::String("Compiled policy safety invariants active".into()))]),
-                obj(vec![("stage", Value::Number(10.0)), ("name", Value::String("Final Verdict".into())), ("result", Value::String(if blocked { "DROP".into() } else { "ALLOW (mgmt/policy)".into() })), ("detail", Value::String(format!("{proto}/{port} (simulated policy evaluation)")))]),
+                stage(1, "Kernel ingress interface", "present", iface.into()),
+                stage(2, "Kernel route lookup", route_result, route_detail),
+                stage(3, "Conntrack observation", if !conntrack_available { "unavailable" } else if matching.is_empty() { "not_observed" } else { "observed" }, format!("{} matching flow(s) in bounded snapshot", matching.len())),
+                stage(4, "Active Defense configuration", if listed { "listed" } else { "not_listed" }, "Configuration only; packet verdict not proven".into()),
+                stage(5, "Firewall / NAT / IDS packet verdict", "not_determined", "This read-only inspection does not inject packets or enable nftables tracing".into()),
             ];
             ("200 OK", obj(vec![
-                ("mode", Value::String("simulated_policy_evaluation".into())),
-                ("src", Value::String(src.into())),
-                ("dst", Value::String(dst.into())),
-                ("port", Value::Number(port as f64)),
-                ("protocol", Value::String(proto.into())),
-                ("verdict", Value::String(if blocked { "DROP".into() } else { "ALLOW".into() })),
+                ("mode", Value::String("kernel_route_and_conntrack_observation".into())),
+                ("src", Value::String(src.into())), ("dst", Value::String(dst.into())),
+                ("port", Value::Number(port as f64)), ("protocol", Value::String(proto.into())),
+                ("verdict", Value::String("NOT_DETERMINED".into())),
+                ("conntrack_available", Value::Bool(conntrack_available)),
+                ("matching_connections", Value::Array(matching)),
                 ("stages", Value::Array(stages)),
             ]))
         }

@@ -118,7 +118,7 @@ pub fn make_ok(data: Value) -> Value {
 
 pub const APT_ALLOW_PKGS: &[&str] = &[
     "mtr-tiny", "vnstat", "lldpd", "tcpdump", "iperf3", "bind9-dnsutils",
-    "wireguard-tools", "suricata", "chrony", "unbound", "dnsmasq-base",
+    "wireguard-tools", "suricata", "chrony", "unbound", "dnsmasq-base", "dnsmasq",
     "radvd", "haproxy", "frr", "freeradius", "kea-dhcp4-server", "charon-systemd",
     "keepalived", "conntrackd", "traceroute", "iputils-ping",
 ];

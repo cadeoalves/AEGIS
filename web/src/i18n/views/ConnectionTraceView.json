@@ -11,7 +11,7 @@
     "vw_connectiontrace.run_trace": "Run Connection Trace",
     "vw_connectiontrace.result_title": "Result: {src} → {dst}:{port}/{protocol}",
     "vw_connectiontrace.mode_label": "Mode:",
-    "vw_connectiontrace.mode_note": "(local policy evaluation without injecting packets).",
+    "vw_connectiontrace.mode_note": "(read-only kernel route and conntrack observation; not a packet verdict).",
     "vw_connectiontrace.col_stage": "Stage",
     "vw_connectiontrace.col_result": "Result",
     "vw_connectiontrace.col_details": "Details"
@@ -28,7 +28,7 @@
     "vw_connectiontrace.run_trace": "Executar Connection Trace",
     "vw_connectiontrace.result_title": "Resultado: {src} → {dst}:{port}/{protocol}",
     "vw_connectiontrace.mode_label": "Modo:",
-    "vw_connectiontrace.mode_note": "(avaliação de política local sem injetar pacotes).",
+    "vw_connectiontrace.mode_note": "(consulta real de rotas e conntrack do kernel, sem determinar o veredito do pacote).",
     "vw_connectiontrace.col_stage": "Estágio",
     "vw_connectiontrace.col_result": "Resultado",
     "vw_connectiontrace.col_details": "Detalhes"
@@ -45,7 +45,7 @@
     "vw_connectiontrace.run_trace": "Executar Connection Trace",
     "vw_connectiontrace.result_title": "Resultado: {src} → {dst}:{port}/{protocol}",
     "vw_connectiontrace.mode_label": "Modo:",
-    "vw_connectiontrace.mode_note": "(avaliação de política local sem injetar pacotes).",
+    "vw_connectiontrace.mode_note": "(consulta real de rotas e conntrack do kernel, sem determinar o veredicto do pacote).",
     "vw_connectiontrace.col_stage": "Estágio",
     "vw_connectiontrace.col_result": "Resultado",
     "vw_connectiontrace.col_details": "Detalhes"
@@ -62,7 +62,7 @@
     "vw_connectiontrace.run_trace": "Ejecutar Connection Trace",
     "vw_connectiontrace.result_title": "Resultado: {src} → {dst}:{port}/{protocol}",
     "vw_connectiontrace.mode_label": "Modo:",
-    "vw_connectiontrace.mode_note": "(evaluación de política local sin inyectar paquetes).",
+    "vw_connectiontrace.mode_note": "(observación de rutas y conntrack del kernel; no determina el veredicto del paquete).",
     "vw_connectiontrace.col_stage": "Etapa",
     "vw_connectiontrace.col_result": "Resultado",
     "vw_connectiontrace.col_details": "Detalles"
@@ -79,7 +79,7 @@
     "vw_connectiontrace.run_trace": "Connection Trace ausführen",
     "vw_connectiontrace.result_title": "Ergebnis: {src} → {dst}:{port}/{protocol}",
     "vw_connectiontrace.mode_label": "Modus:",
-    "vw_connectiontrace.mode_note": "(lokale Richtlinienauswertung ohne Paket-Injektion).",
+    "vw_connectiontrace.mode_note": "(Kernel-Routen und Conntrack-Beobachtung; kein Paket-Urteil).",
     "vw_connectiontrace.col_stage": "Stufe",
     "vw_connectiontrace.col_result": "Ergebnis",
     "vw_connectiontrace.col_details": "Details"
@@ -96,7 +96,7 @@
     "vw_connectiontrace.run_trace": "Exécuter Connection Trace",
     "vw_connectiontrace.result_title": "Résultat : {src} → {dst}:{port}/{protocol}",
     "vw_connectiontrace.mode_label": "Mode :",
-    "vw_connectiontrace.mode_note": "(évaluation de politique locale sans injection de paquets).",
+    "vw_connectiontrace.mode_note": "(observation des routes et de conntrack du noyau ; aucun verdict de paquet).",
     "vw_connectiontrace.col_stage": "Étape",
     "vw_connectiontrace.col_result": "Résultat",
     "vw_connectiontrace.col_details": "Détails"

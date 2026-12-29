@@ -127,6 +127,16 @@ fn apply_service_file_transactional(
             }
         }
     } else {
+        let active = std::process::Command::new("systemctl").args(["is-active", unit]).output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        if matches!(active.as_str(), "active" | "activating" | "reloading") {
+            let stopped = std::process::Command::new("systemctl").args(["stop", unit]).output()
+                .map(|o| o.status.success()).unwrap_or(false);
+            if !stopped || std::process::Command::new("systemctl").args(["is-active", "--quiet", unit]).status().map(|s| s.success()).unwrap_or(true) {
+                if had_prev { let _ = fs::copy(backup_path, target); } else { let _ = fs::remove_file(target); }
+                return Err(format!("service {unit} failed to stop; restored previous config"));
+            }
+        }
         Ok(obj(vec![
             ("status", Value::String("staged_disabled".into())),
             ("unit", Value::String(unit.into())),
@@ -534,7 +544,10 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
             "service_apply_dhcpv4" => {
                 let cfg = aegis::services::load_dhcpv4();
                 let rendered = aegis::services::render_dnsmasq_dhcp(&cfg);
-                let val = aegis::services::validate_dnsmasq_cfg(&rendered);
+                let val = match aegis::services::validate_dhcpv4_input(&cfg) {
+                    Ok(()) => aegis::services::validate_dnsmasq_cfg(&rendered),
+                    Err(e) => obj(vec![("valid", Value::Bool(false)), ("message", Value::String(e))]),
+                };
                 let valid = val.get_bool("valid").unwrap_or(false);
                 if !valid {
                     let msg = val.get_str("message").unwrap_or("dnsmasq validation failed").to_string();
@@ -550,7 +563,14 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
                     let unit = if use_lab { "aegis-lab-dnsmasq" } else { "dnsmasq" };
                     let backup_dir = std::path::Path::new("/var/lib/aegis/backups");
                     let backup_path = backup_dir.join(if use_lab { "aegis-lab-lan.conf.prev" } else { "aegis-dhcpv4.conf.prev" });
-                    let res = apply_service_file_transactional(target, backup_dir, &backup_path, rendered.as_bytes(), unit, cfg.get_bool("enabled").unwrap_or(false));
+                    let enabled = cfg.get_bool("enabled").unwrap_or(false);
+                    let unit_exists = std::process::Command::new("systemctl").args(["show", "-p", "LoadState", "--value", unit]).output()
+                        .map(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "loaded").unwrap_or(false);
+                    let res = if enabled && !unit_exists {
+                        Err("DHCP service unavailable: install signed Debian package dnsmasq (not only dnsmasq-base)".to_string())
+                    } else {
+                        apply_service_file_transactional(target, backup_dir, &backup_path, rendered.as_bytes(), unit, enabled)
+                    };
                     match res {
                         Ok(info) => {
                             st.audit.record(cid, "aegis-web", "ipc", "service_apply_dhcpv4", "dnsmasq", "ok", info.get_str("status").unwrap_or("applied"));
@@ -1607,7 +1627,7 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
             "apt_ctl" => {
                 const ALLOW_PKGS: &[&str] = &[
                     "mtr-tiny", "vnstat", "lldpd", "tcpdump", "iperf3", "bind9-dnsutils",
-                    "wireguard-tools", "suricata", "chrony", "unbound", "dnsmasq-base",
+                    "wireguard-tools", "suricata", "chrony", "unbound", "dnsmasq-base", "dnsmasq",
                     "radvd", "haproxy", "frr", "freeradius",
                 ];
                 let action = req.get_str("action").unwrap_or("list").trim();

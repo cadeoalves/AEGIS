@@ -31,7 +31,7 @@ async function trace() {
       <div class="mt-2"><button class="btn btn-primary" :disabled="running" @click="trace">{{ t('vw_connectiontrace.run_trace') }}</button></div>
     </div>
     <div v-if="result" class="card">
-      <div class="card-hdr"><h2 class="card-title">{{ t('vw_connectiontrace.result_title', { src: result.src, dst: result.dst, port: result.port, protocol: result.protocol }) }}</h2><StatusPill :label="result.verdict" :tone="result.verdict === 'DROP' ? 'err' : 'ok'" /></div>
+      <div class="card-hdr"><h2 class="card-title">{{ t('vw_connectiontrace.result_title', { src: result.src, dst: result.dst, port: result.port, protocol: result.protocol }) }}</h2><StatusPill :label="result.verdict" :tone="result.verdict === 'DROP' ? 'err' : result.verdict === 'ALLOW' ? 'ok' : 'info'" /></div>
       <div class="notice info mb-2"><strong>{{ t('vw_connectiontrace.mode_label') }}</strong> {{ result.mode }} {{ t('vw_connectiontrace.mode_note') }}</div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>#</th><th>{{ t('vw_connectiontrace.col_stage') }}</th><th>{{ t('vw_connectiontrace.col_result') }}</th><th>{{ t('vw_connectiontrace.col_details') }}</th></tr></thead><tbody>
         <tr v-for="st in result.stages" :key="st.stage"><td class="mono">{{ st.stage }}</td><td><strong>{{ st.name }}</strong></td><td><StatusPill :label="st.result" :tone="st.result === 'blocked' || st.result === 'DROP' || st.result === 'drop' ? 'err' : (st.result === 'whitelisted' || st.result === 'consistent' || st.result.startsWith('ALLOW') ? 'ok' : 'info')" /></td><td>{{ st.detail }}</td></tr>
