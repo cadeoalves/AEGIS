@@ -1,17 +1,17 @@
 {
-  "version": "1.0.0-rc.6",
-  "latest_version": "1.0.0-rc.6",
+  "version": "1.0.1-rc.4",
+  "latest_version": "1.0.1-rc.4",
   "channel": "beta",
   "architecture": "amd64",
-  "published_at": 1798543784,
-  "expires_at": 1801135784,
-  "commit": "0b9ce08",
+  "published_at": 1798555361,
+  "expires_at": 1801147361,
+  "commit": "dc6bf94",
   "minimum_version": "0.6.0",
   "requires_reboot": false,
-  "manifest_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.0-rc.6/manifest.json",
-  "signature_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.0-rc.6/manifest.sig",
-  "download_url": "https://github.com/cadeoalves/AEGIS/releases/download/v1.0.0-rc.6/AEGIS-1.0.0-rc.6-amd64.agp",
-  "release_notes": "DHCP service lifecycle and native validation; truthful kernel route/conntrack observation, independent update tabs. Experimental prerelease.",
-  "manifest_sig_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.0-rc.6/manifest.sig",
-  "sha256": "10e8947d093532d86715314735f3b491bb01c1483886f3ad9061364096a9d641"
+  "manifest_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.1-rc.4/manifest.json",
+  "signature_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.1-rc.4/manifest.sig",
+  "download_url": "https://github.com/cadeoalves/AEGIS/releases/download/v1.0.1-rc.4/AEGIS-1.0.1-rc.4-amd64.agp",
+  "release_notes": "# AEGIS v1.0.1-rc.4 \u2014 experimental prerelease\n\nFor authorized laboratory testing only; not production-certified.\n\n- Local AEGIS Intelligence analyzes native Unbound query observations, with bounded temporary containment in explicitly autonomous modes.\n- Persistent AI mode, administrator allowlist precedence, protected infrastructure exclusions, audit evidence and resolver configuration validation.\n- Real ad/tracking seed domains, native DNS policy application, Content Shield profile application and updated DNS Shield UI.\n- Removes the internal laboratory latency widget; includes network/DHCP and installer source fixes from the preceding installer candidates.\n- AGP update only; no new ISO is included. External model-based DNS decisions, comprehensive feed synchronization and full appliance end-to-end testing remain pending.\n- Stable channel remains unchanged. Existing appliances retain their configured AI mode; enable autonomous mode explicitly through AEGIS Intelligence if desired.\n",
+  "manifest_sig_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.1-rc.4/manifest.sig",
+  "sha256": "27acb951d6978005f5a109f3f82c2389b87572eaa9b0a845efe3ea6c34199c14"
 }
