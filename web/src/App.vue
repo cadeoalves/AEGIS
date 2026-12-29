@@ -143,13 +143,36 @@ function forceToLogin(expired = true) {
   clearAuthState(expired)
 }
 
+// Compare the document actually executing with the bundle served after an AGP upgrade.
+const loadedFrontend = document.querySelector<HTMLMetaElement>('meta[name="aegis-build-version"]')?.content || ''
+let frontendRefreshInFlight = false
+async function refreshUpdatedFrontend(auth: any, status?: any) {
+  const running = String(auth?.running_version || '')
+  if (frontendRefreshInFlight || !loadedFrontend || !running || running === loadedFrontend) return
+  if (auth?.authenticated && (!status || status.progress?.active || status.lock_present)) return
+  frontendRefreshInFlight = true
+  try {
+    const res = await fetch('/index.html', { method: 'HEAD', cache: 'no-store', credentials: 'same-origin' })
+    const served = res.headers.get('X-Aegis-Frontend') || ''
+    if (!res.ok || !served || served === loadedFrontend || served !== running) return
+    const url = new URL(window.location.href)
+    // A versioned navigation also avoids a cache/reload loop on a stale intermediary.
+    if (url.searchParams.get('ui') === served) return
+    url.searchParams.set('ui', served)
+    window.location.replace(url.href)
+  } catch {
+    // Backend may still be restarting; the next normal poll retries.
+  } finally { frontendRefreshInFlight = false }
+}
+
 async function checkAuth(silent = false) {
   if (!silent) booting.value = true
   try {
     const r = await apiPoll('/api/v1/auth/status')
     needsSetup.value = !!r.needs_setup
     version.value = r.version || version.value
-    if (r.authenticated) { apiPoll('/api/v1/updates/status').then(u => { updState.value = u }).catch(() => {}) }
+    if (r.authenticated) { apiPoll('/api/v1/updates/status').then(u => { updState.value = u; void refreshUpdatedFrontend(r, u) }).catch(() => {}) }
+    else { void refreshUpdatedFrontend(r) }
     if (r.authenticated) {
       authed.value = true
       applyAuthPayload(r)

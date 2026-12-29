@@ -219,6 +219,19 @@ function startUpdPoll(waitForWorker = false) {
         if (waitForWorker && st?.progress?.tx_id === previousTx) {
           notify(t('vw_system.upd_worker_unconfirmed'), 'err')
         }
+        // A tab may still be executing the pre-upgrade JavaScript after service restart.
+        // Reload only once the worker has released its lock; keep the current update tab.
+        const loaded = document.querySelector<HTMLMetaElement>('meta[name="aegis-build-version"]')?.content
+        const served = st?.version_reconciliation?.frontend_build_version
+        const running = st?.version_reconciliation?.running_app_version
+        if (loaded && served && served !== loaded && running === served) {
+          const url = new URL(window.location.href)
+          if (url.searchParams.get('ui') !== served) {
+            try { sessionStorage.setItem('aegis_upd_tab', updTab.value) } catch {}
+            url.searchParams.set('ui', served)
+            window.location.replace(url.href)
+          }
+        }
         stopUpdPoll()
         updBusy.value = false
       }
@@ -451,7 +464,7 @@ async function refreshApt() {
   updBusy.value = true
   aptOutputs[owner] = `[${new Date().toLocaleTimeString()}] $ apt-get update\n`
   try {
-    const r = await api('/api/v1/system/apt/refresh', 'POST', {})
+    const r = await api('/api/v1/system/apt/refresh', 'POST', { mode: owner === 'security' ? 'security' : 'standard' })
     const out = pkgData(r)?.output || 'APT package index refreshed.'
     aptOutputs[owner] += out
     await loadAptUpgradable()

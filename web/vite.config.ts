@@ -6,7 +6,13 @@ const frontendVersion = process.env.AEGIS_BUILD_VERSION || JSON.parse(readFileSy
 if (!/^[0-9A-Za-z.+-]+$/.test(frontendVersion)) throw new Error('Invalid frontend build version')
 
 export default defineConfig({
-  plugins: [vue(), { name: 'aegis-build-identity', transformIndexHtml: () => [{ tag: 'meta', attrs: { name: 'aegis-build-version', content: frontendVersion }, injectTo: 'head' }] }],
+  plugins: [vue(), { name: 'aegis-build-identity', transformIndexHtml: {
+    order: 'post',
+    handler: html => ({
+      html: html.replace(/(\/assets\/(?:app\.js|style\.css))(?=")/g, '$1?v=' + encodeURIComponent(frontendVersion)),
+      tags: [{ tag: 'meta', attrs: { name: 'aegis-build-version', content: frontendVersion }, injectTo: 'head' }]
+    })
+  } }],
   base: '/',
   build: {
     outDir: 'dist',

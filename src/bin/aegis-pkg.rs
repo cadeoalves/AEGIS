@@ -250,6 +250,39 @@ mod package_verification_tests {
     }
 }
 
+// Keep security index refresh separate from general Debian indexes.
+fn security_apt_args(require_indexes: bool) -> Result<Vec<String>, String> {
+    let release = fs::read_to_string("/etc/os-release").map_err(|e| e.to_string())?;
+    if !release.lines().any(|l| l == "VERSION_CODENAME=trixie" || l == "VERSION_CODENAME=\"trixie\"") {
+        return Err("Security repository requires Debian trixie".into());
+    }
+    let canonical = include_str!("../../packaging/apt/debian-security.sources");
+    let configured = Path::new("/etc/apt/sources.list.d/debian-security.sources");
+    if configured.exists() && fs::read_to_string(configured).map_err(|e| e.to_string())?.trim() != canonical.trim() {
+        return Err("Dedicated security source differs from the signed Debian default (or is disabled); review repository settings".into());
+    }
+    if !Path::new("/usr/share/keyrings/debian-archive-keyring.gpg").is_file() {
+        return Err("Debian archive keyring missing".into());
+    }
+    let source = Path::new("/var/lib/apt/aegis-security.sources");
+    if !source.exists() {
+        let mut f = fs::OpenOptions::new().write(true).create_new(true).open(source).map_err(|e| e.to_string())?;
+        f.write_all(canonical.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    if !fs::symlink_metadata(source).map_err(|e| e.to_string())?.file_type().is_file() ||
+        fs::read_to_string(source).map_err(|e| e.to_string())?.trim() != canonical.trim() {
+        return Err("Security-only source integrity check failed".into());
+    }
+    let lists = "/var/lib/apt/lists-aegis-security";
+    fs::create_dir_all(lists).map_err(|e| e.to_string())?;
+    if require_indexes && !fs::read_dir(lists).map_err(|e| e.to_string())?.filter_map(Result::ok)
+        .any(|e| { let n = e.file_name(); let n = n.to_string_lossy(); n.contains("_dists_trixie-security_") && n.contains("_Packages") }) {
+        return Err("Security indexes not available: refresh security indexes before simulation or upgrade".into());
+    }
+    Ok(vec!["-o".into(), format!("Dir::Etc::sourcelist={}", source.display()), "-o".into(), "Dir::Etc::sourceparts=-".into(),
+        "-o".into(), format!("Dir::State::lists={lists}")])
+}
+
 fn handle_apt_ctl(
     action: AptCtlAction,
     package: Option<String>,
@@ -340,9 +373,16 @@ fn handle_apt_ctl(
         if let Err(e) = check_apt_lock_free() {
             return e;
         }
+        let mut args = vec!["update".to_string(), "-o".into(), "APT::Update::Error-Mode=any".into(), "-o".into(), "Acquire::Retries=0".into(), "-o".into(), "Acquire::https::Timeout=15".into(), "-o".into(), "Acquire::http::Timeout=15".into()];
+        if mode.as_deref() == Some("security") {
+            match security_apt_args(false) {
+                Ok(a) => args.extend(a),
+                Err(e) => return make_err_code("ERR_UPDATE_FAILED", e),
+            }
+        }
         return match Command::new("apt-get")
             .env("DEBIAN_FRONTEND", "noninteractive")
-            .args(["update"])
+            .args(args)
             .output()
         {
             Ok(o) if o.status.success() => {
@@ -464,14 +504,9 @@ fn handle_apt_ctl(
         }
         args.push("-y".into());
         if m == "security" {
-            if !Path::new("/etc/apt/sources.list.d/debian-security.sources").exists() {
-                return make_err_code("ERR_UPDATE_FAILED", "Dedicated Debian security source not configured; refusing unrestricted upgrade".to_string());
-            }
-            if Path::new("/etc/apt/sources.list.d/debian-security.sources").exists() {
-                args.push("-o".into());
-                args.push("Dir::Etc::sourcelist=/etc/apt/sources.list.d/debian-security.sources".into());
-                args.push("-o".into());
-                args.push("Dir::Etc::sourceparts=-".into());
+            match security_apt_args(true) {
+                Ok(a) => args.extend(a),
+                Err(e) => return make_err_code("ERR_UPDATE_FAILED", e),
             }
         }
         if !packages.is_empty() && action != AptCtlAction::SimulateMode && m != "full" {
@@ -849,6 +884,7 @@ fn handle_repo_ctl(
             let f = file.unwrap_or_default();
             let en = enabled.unwrap_or(true);
             let p = Path::new(&f);
+            if !fs::symlink_metadata(p).map(|m| m.is_file()).unwrap_or(false) { return make_err_code("ERR_INVALID_REQUEST", "Repository must be a regular file"); }
             let Ok(raw) = fs::read_to_string(p) else {
                 return make_err_code("ERR_NOT_FOUND", "Repository file not found");
             };
@@ -885,11 +921,11 @@ fn handle_repo_ctl(
         RepoCtlAction::Test => {
             let f = file.unwrap_or_default();
             let p = Path::new(&f);
-            if !p.exists() {
+            if !fs::symlink_metadata(p).map(|m| m.is_file()).unwrap_or(false) {
                 return make_err_code("ERR_NOT_FOUND", "Repository file not found");
             }
             match Command::new("apt-get").args([
-                "update",
+                "update", "-o", "APT::Update::Error-Mode=any", "-o", "APT::Get::List-Cleanup=false",
                 "-o", &format!("Dir::Etc::sourcelist={f}"),
                 "-o", "Dir::Etc::sourceparts=-",
             ]).output() {
@@ -921,7 +957,8 @@ fn handle_repo_ctl(
             let content = format!(
                 "Types: deb\nURIs: {u}\nSuites: {s}\nComponents: {comp}\nSigned-By: {sig}\nEnabled: yes\n"
             );
-            if let Err(e) = fs::write(&out_path, content) {
+            if !Path::new(&sig).is_file() { return make_err_code("ERR_INVALID_REQUEST", "Repository keyring does not exist"); }
+            if let Err(e) = fs::OpenOptions::new().write(true).create_new(true).open(&out_path).and_then(|mut f| f.write_all(content.as_bytes())) {
                 return make_err_code("ERR_UPDATE_FAILED", format!("failed to write repo file: {e}"));
             }
             if let Ok(a) = audit.lock() {

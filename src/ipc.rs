@@ -51,6 +51,7 @@ pub const ALLOWED_OPS: &[&str] = &[
     "network_pbr_apply",
     "network_frr_apply",
     "apt_ctl",
+    "repo_ctl",
     "vpn_apply",
     "ids_apply",
     "diag_ping",
@@ -330,14 +331,14 @@ pub fn parse_pkg_ipc_request(req: &Value) -> Result<PkgIpcRequest, (&'static str
                         return Err(("ERR_INVALID_REQUEST", "invalid package search query".to_string()));
                     }
                 }
-                AptCtlAction::SimulateMode | AptCtlAction::UpgradeMode | AptCtlAction::DownloadOnly => {
+                AptCtlAction::Refresh | AptCtlAction::SimulateMode | AptCtlAction::UpgradeMode | AptCtlAction::DownloadOnly => {
                     if let Some(ref m) = mode {
                         if !matches!(m.as_str(), "standard" | "security" | "full") {
                             return Err(("ERR_INVALID_REQUEST", format!("unsupported upgrade mode '{m}'")));
                         }
                     }
                 }
-                AptCtlAction::List | AptCtlAction::Refresh | AptCtlAction::Upgradable | AptCtlAction::History => {}
+                AptCtlAction::List | AptCtlAction::Upgradable | AptCtlAction::History => {}
             }
             Ok(PkgIpcRequest::AptCtl { action, package: pkg, mode, query, packages: pkgs, correlation_id: cid })
         }
@@ -388,7 +389,8 @@ pub fn parse_pkg_ipc_request(req: &Value) -> Result<PkgIpcRequest, (&'static str
             let signed_by = req.get_str("signed_by").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
             if matches!(action, RepoCtlAction::Toggle | RepoCtlAction::Test) {
                 let f = file.as_deref().ok_or(("ERR_MISSING_PARAM", "missing 'file' parameter".to_string()))?;
-                if f.contains("..") || !f.starts_with("/etc/apt/sources.list.d/") {
+                let basename = f.strip_prefix("/etc/apt/sources.list.d/").unwrap_or("");
+                if basename.is_empty() || basename.contains("..") || !basename.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')) || !(basename.ends_with(".sources") || basename.ends_with(".list")) {
                     return Err(("ERR_INVALID_REQUEST", "repo file must be inside /etc/apt/sources.list.d/".to_string()));
                 }
             }
@@ -402,8 +404,13 @@ pub fn parse_pkg_ipc_request(req: &Value) -> Result<PkgIpcRequest, (&'static str
                 if !s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'/' | b'.')) {
                     return Err(("ERR_INVALID_REQUEST", "invalid suite".to_string()));
                 }
+                if let Some(c) = components.as_deref() {
+                    if c.len() > 256 || !c.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'-' | b'.')) {
+                        return Err(("ERR_INVALID_REQUEST", "invalid repository components".to_string()));
+                    }
+                }
                 let k = signed_by.as_deref().ok_or(("ERR_MISSING_PARAM", "signed-by keyring path required".to_string()))?;
-                if k.contains("..") || (!k.starts_with("/etc/apt/keyrings/") && !k.starts_with("/usr/share/keyrings/")) {
+                if k.contains("..") || k.chars().any(|c| c.is_whitespace() || c.is_control()) || (!k.starts_with("/etc/apt/keyrings/") && !k.starts_with("/usr/share/keyrings/")) {
                     return Err(("ERR_INVALID_REQUEST", "signed_by must reside in /etc/apt/keyrings/ or /usr/share/keyrings/".to_string()));
                 }
             }
@@ -438,6 +445,17 @@ mod tests {
         assert!(validate_ipc_request(&obj(vec![("op", Value::String("flush_all".into()))])).is_err());
         assert!(validate_ipc_request(&obj(vec![("op", Value::String("ping".into()))])).is_ok());
         assert!(validate_ipc_request(&obj(vec![("op", Value::String("apply_policy".into()))])).is_ok());
+    }
+
+    #[test]
+    fn repo_listing_and_validation() {
+        let list = crate::json::parse(r#"{"op":"repo_ctl","action":"list"}"#).unwrap();
+        assert!(validate_ipc_request(&list).is_ok());
+        assert!(matches!(parse_pkg_ipc_request(&list), Ok(PkgIpcRequest::RepoCtl {action: RepoCtlAction::List, ..})));
+        let unsafe_path = crate::json::parse(r#"{"op":"repo_ctl","action":"toggle","file":"/etc/apt/sources.list.d/foo/bar.sources"}"#).unwrap();
+        assert!(parse_pkg_ipc_request(&unsafe_path).is_err());
+        let unsafe_component = crate::json::parse(r#"{"op":"repo_ctl","action":"add","uri":"https://example.org","suite":"trixie","components":"main\nTrusted: yes","signed_by":"/usr/share/keyrings/debian-archive-keyring.gpg"}"#).unwrap();
+        assert!(parse_pkg_ipc_request(&unsafe_component).is_err());
     }
 
     #[test]

@@ -190,3 +190,9 @@
 - **Endpoint Guardian & Identity:** Added `src/endpoint_guardian.rs` and `/api/v1/endpoint-guardian/{devices,enroll,quarantine}`, `/api/v1/auth/mfa/{enroll,verify}`, `/api/v1/geoip/connections`, `/api/v1/threat-exchange/public/indicators.{json,txt}`.
 - **Web Admin:** Added Autonomous AI Containment & Rollback UI (`AiView.vue`), Threat Exchange Approve/Retract UI (`ActiveDefenseView.vue`), MFA TOTP UI (`SessionSecurityView.vue`), and fixed `MetricCard.vue` tone union for clean `vue-tsc --noEmit`.
 - **Verification:** `cargo test --workspace --locked` (106 passed, 0 failed), `vue-tsc --noEmit` (0 errors), `npm run build` (6 locales x 180+2021 keys, 0 hardcoded), native AGP upgrade & live QA verification on VM 113.
+
+## 1.0.0-rc.5 (experimental)
+
+- Reload the current Web Admin build after a successful AGP upgrade.
+- Keep AEGIS, Debian and security update consoles separate.
+- Restore repository IPC listing and isolate signed Debian security index refresh.

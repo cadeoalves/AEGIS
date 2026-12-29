@@ -5750,9 +5750,11 @@ fn route_api(
             if !pkg_sock.exists() {
                 return ("503 Service Unavailable", obj(vec![("error", Value::String("aegis-pkg daemon unavailable".into()))]));
             }
+            let mode = parse_body_json(req).ok().and_then(|b| b.get_str("mode").map(str::to_owned)).unwrap_or_else(|| "standard".into());
             match crate::ipc::call_agent_timeout(&pkg_sock, &obj(vec![
                 ("op", Value::String("apt_ctl".into())),
                 ("action", Value::String("refresh".into())),
+                ("mode", Value::String(mode)),
                 ("correlation_id", Value::String(cid.into())),
             ]), 120) {
                 Ok(r) => {
