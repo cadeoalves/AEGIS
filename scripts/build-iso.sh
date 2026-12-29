@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VER="${1:-0.9.0-rc.2}"
-BIN_DIR="${2:-/opt/projects/aegis/dist/bin-090-rc2}"
+VER="${1:?Usage: build-iso.sh VERSION BINARY_DIR PUBLIC_KEY OUTPUT_ISO}"
+BIN_DIR="${2:?Provide the verified release binary directory}"
 PUB_KEY="${3:-/opt/projects/.aegis-keys/public/root.pub}"
 OUT_ISO="${4:-/opt/projects/aegis/dist/AEGIS-${VER}-amd64.iso}"
 WORK="$(mktemp -d /tmp/aegis-iso-work.XXXXXX)"
@@ -12,10 +12,10 @@ mkdir -p "$WORK/rootfs" "$WORK/iso/live" "$WORK/iso/boot/grub"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
-  debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools ca-certificates
+  debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools ca-certificates librsvg2-bin
 
 debootstrap --arch=amd64 --variant=minbase \
-  --include=linux-image-amd64,live-boot,systemd-sysv,dbus,ifupdown,isc-dhcp-client,nftables,unbound,dnsmasq,chrony,wireguard-tools,curl,argon2,openssl,nginx,iproute2,iputils-ping,bind9-dnsutils,tcpdump,traceroute,ethtool,parted,dosfstools,e2fsprogs,grub2-common,grub-pc-bin,grub-efi-amd64-bin,ca-certificates,sudo,locales,kbd,dialog,python3,fdisk,squashfs-tools \
+  --include=linux-image-amd64,live-boot,systemd-sysv,dbus,ifupdown,isc-dhcp-client,nftables,unbound,dns-root-data,dnsmasq,chrony,wireguard-tools,curl,argon2,openssl,nginx,iproute2,iputils-ping,bind9-dnsutils,tcpdump,traceroute,ethtool,parted,dosfstools,e2fsprogs,grub2-common,grub-pc-bin,grub-efi-amd64-bin,ca-certificates,sudo,locales,kbd,dialog,python3,python3-tk,xserver-xorg-core,xserver-xorg-input-libinput,xserver-xorg-video-vesa,xserver-xorg-video-fbdev,xinit,xauth,xfonts-base,fonts-dejavu-core,xfsprogs,less,fdisk,squashfs-tools \
   trixie "$WORK/rootfs" http://deb.debian.org/debian
 
 # Clean apt caches inside rootfs
@@ -45,7 +45,7 @@ protocol = "AGP"
 protocol_version = "1.0"
 
 [updates]
-channel = "beta"
+channel = "stable"
 check_interval_minutes = 60
 automatic_check = true
 automatic_download = false
@@ -77,6 +77,10 @@ chroot "$WORK/rootfs" bash -c "
 # Install AEGIS Professional Interactive Installer, Rescue & Firstboot Console
 mkdir -p "$WORK/rootfs/usr/local/sbin"
 cp -f /opt/projects/aegis/clients/installer/aegis-installer "$WORK/rootfs/usr/local/sbin/aegis-installer"
+cp -f /opt/projects/aegis/clients/installer/aegis-installer-gui "$WORK/rootfs/usr/local/sbin/aegis-installer-gui"
+mkdir -p "$WORK/rootfs/usr/share/aegis/installer"
+cp -f /opt/projects/aegis/LICENSE "$WORK/rootfs/usr/share/aegis/installer/LICENSE"
+rsvg-convert -w 64 -h 64 /opt/projects/aegis/branding/aegis-shield.svg > "$WORK/rootfs/usr/share/aegis/installer/aegis-shield.png"
 cp -f /opt/projects/aegis/clients/installer/aegis-live-entrypoint "$WORK/rootfs/usr/local/sbin/aegis-live-entrypoint"
 cp -f /opt/projects/aegis/clients/installer/aegis-rescue "$WORK/rootfs/usr/local/sbin/aegis-rescue"
 cp -f /opt/projects/aegis/clients/installer/aegis-firstboot "$WORK/rootfs/usr/local/sbin/aegis-firstboot"
@@ -94,8 +98,8 @@ cat <<EOF > "$WORK/iso/boot/grub/grub.cfg"
 set timeout=10
 set default=0
 
-menuentry "AEGIS ${VER} — Interactive Installer (Guided Dialog)" {
-    linux /live/vmlinuz boot=live components quiet loglevel=3 systemd.show_status=false aegis.mode=interactive
+menuentry "AEGIS ${VER} — Graphical Installation" {
+    linux /live/vmlinuz boot=live components quiet loglevel=3 systemd.show_status=false aegis.mode=graphical
     initrd /live/initrd.img
 }
 
@@ -104,8 +108,8 @@ menuentry "AEGIS ${VER} — Text / Serial Console Installer" {
     initrd /live/initrd.img
 }
 
-menuentry "AEGIS ${VER} — Advanced / Manual Partitioning Mode" {
-    linux /live/vmlinuz boot=live components quiet loglevel=3 systemd.show_status=false aegis.mode=manual
+menuentry "AEGIS ${VER} — Guided Dialog Installer" {
+    linux /live/vmlinuz boot=live components quiet loglevel=3 systemd.show_status=false aegis.mode=interactive
     initrd /live/initrd.img
 }
 

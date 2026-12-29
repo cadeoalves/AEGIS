@@ -1,12 +1,34 @@
-#!/usr/bin/env bash
-set -euo pipefail
-VER=$(cat /etc/aegis/version 2>/dev/null || echo "unknown")
-HOST=$(hostname)
-echo "======================================================"
-echo "  AEGIS Firewall Console — v${VER} (${HOST})"
-echo "======================================================"
-ip -br addr show | awk '$1 != "lo" {printf "  %-10s %-8s %s\n", $1, $2, $3}'
-echo "  aegis-web: $(systemctl is-active aegis-web 2>/dev/null || echo inactive)"
-echo "  aegis-fw-agent: $(systemctl is-active aegis-fw-agent 2>/dev/null || echo inactive)"
-echo "  Web Admin: https://<LAN-or-Mgmt-IP>/"
-echo "======================================================"
+#!/usr/bin/env python3
+"""Display the actual management URL on the console, without printing credentials."""
+import argparse, ipaddress, json, pathlib, socket, subprocess
+def read_json(path):
+    try:return json.loads(pathlib.Path(path).read_text())
+    except (OSError,ValueError):return {}
+def banner(install, config, interfaces, version, host):
+    roles=config.get("interface_configs",[])
+    selected=[(r.get("name"),r.get("ipv4_addresses",[])) for r in roles if r.get("enabled",True) and r.get("role") in ("LAN","MGMT")]
+    if not roles and install.get("lan_interface"):
+        selected=[(install["lan_interface"],[install.get("lan_cidr","")])]
+    addresses=[]
+    for name,cidrs in selected:
+        actual=[x["local"] for n in interfaces if n.get("ifname")==name for x in n.get("addr_info",[]) if x.get("family")=="inet" and x.get("local")]
+        for ip in actual:
+            try:addresses.append(f"  Web Admin ({name}): https://{ipaddress.IPv4Address(ip)}/")
+            except ValueError:pass
+        if not actual:
+            for cidr in cidrs:
+                try:addresses.append(f"  Configured Web Admin ({name}, address not yet active): https://{ipaddress.IPv4Interface(cidr).ip}/")
+                except ValueError:pass
+    if not addresses:addresses=["  Web Admin: no LAN or management IPv4 configured; run aegis-console."]
+    return "\n".join(["======================================================",f"  AEGIS Firewall {version} ({host})",*addresses,"  Local recovery: aegis-console","======================================================",""])
+def main():
+    parser=argparse.ArgumentParser();parser.add_argument("--write-issue",action="store_true");args=parser.parse_args()
+    try: interfaces=json.loads(subprocess.check_output(["ip","-j","address","show"],text=True))
+    except (subprocess.SubprocessError,ValueError):interfaces=[]
+    try:version=pathlib.Path("/etc/aegis/version").read_text().strip()
+    except OSError:version="unknown"
+    output=banner(read_json("/etc/aegis/installer-summary.json"),read_json("/var/lib/aegis/config.json"),interfaces,version,socket.gethostname())
+    print(output)
+    if args.write_issue:
+        path=pathlib.Path("/etc/issue");tmp=path.with_name("issue.aegis.new");tmp.write_text(output+"\n");tmp.chmod(0o644);tmp.replace(path)
+if __name__=="__main__":main()

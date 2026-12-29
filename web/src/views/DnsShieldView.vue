@@ -69,8 +69,8 @@ onMounted(load)
     <PageHeader
       title="AEGIS DNS Shield"
       :subtitle="t('vw_dnss.subtitle')"
-      :status-label="data?.config?.enabled ? t('vw_dnss.active') : t('vw_dnss.disabled')"
-      :status-tone="data?.config?.enabled ? 'ok' : 'muted'"
+      :status-label="data?.config?.enabled && data?.resolver_active ? t('vw_dnss.active') : t('vw_dnss.disabled')"
+      :status-tone="data?.config?.enabled && data?.resolver_active ? 'ok' : 'muted'"
       :loading="loading"
       @refresh="load"
     >
@@ -81,11 +81,28 @@ onMounted(load)
 
     <div class="grid g-4 mb-2">
       <MetricCard :label="t('vw_dnss.real_queries')" :value="fmtLocaleNumber(data?.stats?.total_queries ?? 0)" :hint="t('vw_dnss.via_journald')" icon="globe" />
-      <MetricCard :label="t('vw_dnss.blocked')" :value="fmtLocaleNumber(data?.stats?.blocked_queries ?? 0)" :hint="t('vw_dnss.pct_total', { pct: fmtLocaleNumber(data?.stats?.block_percent ?? 0, 1) })" icon="shield" tone="ok" />
+      <MetricCard :label="t(data?.stats?.counter_semantics?.startsWith('observed') ? 'vw_dnss.policy_matches' : 'vw_dnss.blocked')" :value="fmtLocaleNumber(data?.stats?.counter_semantics?.startsWith('observed') ? (data?.stats?.policy_matches ?? 0) : (data?.stats?.blocked_queries ?? 0))" :hint="data?.stats?.counter_semantics?.startsWith('observed') ? t('vw_dnss.policy_not_confirmed') : t('vw_dnss.pct_total', { pct: fmtLocaleNumber(data?.stats?.block_percent ?? 0, 1) })" icon="shield" tone="ok" />
       <MetricCard :label="t('vw_dnss.cache_hits')" :value="fmtLocaleNumber(data?.stats?.cached_queries ?? 0)" :hint="t('vw_dnss.hit_rate', { pct: fmtLocaleNumber(data?.stats?.cache_hit_percent ?? 0, 1) })" icon="activity" tone="accent" />
       <MetricCard :label="t('vw_dnss.active_file')" :value="data?.shield_file_exists ? t('vw_dnss.file_active') : t('vw_dnss.file_pending')" :hint="data?.shield_file" icon="server" :tone="data?.shield_file_exists ? 'ok' : 'warn'" />
     </div>
 
+    <div v-if="data" class="card mb-2">
+      <div class="form-grid">
+        <div class="field"><label>{{ t('vw_dnss.ai_control') }}</label>
+          <strong>{{ data.ai_observation?.mode || data.ai_mode }}</strong>
+          <small>{{ data.ai_observation?.error || (data.ai_observation?.automatic ? t('vw_dnss.ai_auto') : t('vw_dnss.ai_not_auto')) }}</small>
+        </div>
+        <div class="field"><label>{{ t('vw_dnss.ai_temporary') }}</label>
+          <strong>{{ data.ai_observation?.rules?.length ?? 0 }}</strong>
+        </div>
+        <div class="field"><label>{{ t('vw_dnss.ai_analysis') }}</label>
+          <select v-model="data.config.ai_async_classification" class="select"><option :value="true">{{ t('vw_dnss.yes_enforce') }}</option><option :value="false">{{ t('vw_dnss.no') }}</option></select>
+        </div>
+      </div>
+      <div v-if="data.ai_observation?.rules?.length" class="tbl-wrap"><table class="tbl"><thead><tr><th>{{ t('vw_dnss.col_domain') }}</th><th>{{ t('vw_dnss.ai_evidence') }}</th><th>{{ t('vw_dnss.ai_expiration') }}</th></tr></thead><tbody>
+        <tr v-for="r in data.ai_observation.rules" :key="r.domain"><td>{{ r.domain }}</td><td>{{ r.evidence?.join('; ') }}</td><td>{{ new Date(r.expires_at * 1000).toLocaleString() }}</td></tr>
+      </tbody></table></div>
+    </div>
     <TabBar v-model="tab" :tabs="tabs" />
 
     <div v-if="tab === 'overview' && data" class="card">

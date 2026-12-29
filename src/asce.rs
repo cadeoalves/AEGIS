@@ -217,7 +217,9 @@ pub fn collect_dhcp_runtime() -> Value {
     let mut except_ifs = Vec::new();
     let mut sha = String::new();
 
-    let candidate = Path::new("/etc/dnsmasq.d/aegis-lab-lan.conf");
+    let lab = Path::new("/etc/systemd/system/aegis-lab-dnsmasq.service").exists();
+    let unit = if lab { "aegis-lab-dnsmasq" } else { "dnsmasq" };
+    let candidate = Path::new(if lab { "/etc/dnsmasq.d/aegis-lab-lan.conf" } else { "/etc/dnsmasq.d/aegis-dhcpv4.conf" });
     if candidate.exists() {
         cfg_path = candidate.display().to_string();
         sha = sha256_file(candidate).unwrap_or_default();
@@ -236,11 +238,13 @@ pub fn collect_dhcp_runtime() -> Value {
                         "server" => upstreams.push(Value::String(val.into())),
                         "dhcp-range" => {
                             let parts: Vec<&str> = val.split(',').collect();
-                            if parts.len() >= 4 {
+                            if parts.len() >= 3 && parts[0].parse::<std::net::Ipv4Addr>().is_ok() && parts[1].parse::<std::net::Ipv4Addr>().is_ok() {
                                 pool_start = parts[0].into();
                                 pool_end = parts[1].into();
-                                netmask = parts[2].into();
-                                lease_time = parts[3].into();
+                                if parts[2].parse::<std::net::Ipv4Addr>().is_ok() {
+                                    netmask = parts[2].into();
+                                    lease_time = parts.get(3).copied().unwrap_or("").into();
+                                } else { lease_time = parts[2].into(); }
                             }
                         }
                         "dhcp-option" => {
@@ -254,8 +258,8 @@ pub fn collect_dhcp_runtime() -> Value {
                             if parts.len() >= 2 {
                                 reservations.push(obj(vec![
                                     ("mac", Value::String(parts[0].to_ascii_lowercase())),
-                                    ("ip", Value::String(parts[1].into())),
-                                    ("hostname", Value::String(parts.get(2).copied().unwrap_or("").into())),
+                                    ("ip", Value::String(parts.iter().skip(1).find(|p| p.parse::<std::net::Ipv4Addr>().is_ok()).copied().unwrap_or("").into())),
+                                    ("hostname", Value::String(parts.iter().skip(1).find(|p| p.parse::<std::net::Ipv4Addr>().is_err()).copied().unwrap_or("").into())),
                                 ]));
                             }
                         }
@@ -266,7 +270,7 @@ pub fn collect_dhcp_runtime() -> Value {
         }
     }
 
-    let svc_state = cmd_out("systemctl", &["is-active", "aegis-lab-dnsmasq"])
+    let svc_state = cmd_out("systemctl", &["is-active", unit])
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|| "inactive".into());
 
@@ -306,16 +310,28 @@ pub fn collect_dhcp_runtime() -> Value {
         }
     }
 
-    let subnet = if !pool_start.is_empty() && netmask == "255.255.255.0" {
-        let oct: Vec<&str> = pool_start.split('.').collect();
-        if oct.len() == 4 { format!("{}.{}.{}.0/24", oct[0], oct[1], oct[2]) } else { String::new() }
-    } else { String::new() };
+    let subnet = match (pool_start.parse::<std::net::Ipv4Addr>(), netmask.parse::<std::net::Ipv4Addr>()) {
+        (Ok(ip), Ok(mask)) => {
+            let m = u32::from(mask);
+            let prefix = m.leading_ones();
+            let canonical = if prefix == 0 { 0 } else { u32::MAX << (32-prefix) };
+            if m == canonical { format!("{}/{}", std::net::Ipv4Addr::from(u32::from(ip) & m), prefix) } else { String::new() }
+        }
+        _ => crate::services::dhcp_interfaces().iter().find(|i| i.get_str("name") == Some(interface.as_str())).and_then(|i| {
+            let (ip,p) = i.get_str("cidr")?.split_once('/')?;
+            let ip = ip.parse::<std::net::Ipv4Addr>().ok()?;
+            let p = p.parse::<u32>().ok()?;
+            if p > 32 { return None; }
+            let m = if p == 0 { 0 } else { u32::MAX << (32-p) };
+            Some(format!("{}/{}",std::net::Ipv4Addr::from(u32::from(ip)&m),p))
+        }).unwrap_or_default(),
+    };
 
     obj(vec![
         ("engine", Value::String("dnsmasq".into())),
-        ("service_unit", Value::String("aegis-lab-dnsmasq.service".into())),
+        ("service_unit", Value::String(format!("{unit}.service"))),
         ("service_state", Value::String(svc_state.clone())),
-        ("running", Value::Bool(svc_state == "active")),
+        ("running", Value::Bool(svc_state == "active" && !interface.is_empty() && !pool_start.is_empty() && !pool_end.is_empty())),
         ("config_file", Value::String(cfg_path)),
         ("config_sha256", Value::String(sha)),
         ("interface", Value::String(interface)),
@@ -778,8 +794,8 @@ pub fn import_apply() -> Result<Value, String> {
         let imported = obj(vec![
             ("enabled", Value::Bool(true)),
             ("engine", Value::String("dnsmasq".into())),
-            ("interface", Value::String(dhcp.get_str("interface").unwrap_or("ens20").into())),
-            ("subnet", Value::String(dhcp.get_str("subnet").unwrap_or("10.200.10.0/24").into())),
+            ("interface", Value::String(dhcp.get_str("interface").unwrap_or("").into())),
+            ("subnet", Value::String(dhcp.get_str("subnet").unwrap_or("").into())),
             ("pool_start", Value::String(dhcp.get_str("pool_start").unwrap_or("").into())),
             ("pool_end", Value::String(dhcp.get_str("pool_end").unwrap_or("").into())),
             ("gateway", Value::String(dhcp.get_str("gateway").unwrap_or("").into())),
@@ -795,6 +811,7 @@ pub fn import_apply() -> Result<Value, String> {
             ("provenance", Value::String("asce_imported_from_live_debian".into())),
             ("imported_epoch", Value::Number(ts as f64)),
         ]);
+        crate::services::validate_dhcpv4_config(&imported)?;
         atomic_write_file(&dhcp_managed, imported.to_json_string().as_bytes(), Some(0o640))
             .map_err(|e| format!("save dhcpv4.json failed: {e}"))?;
     }

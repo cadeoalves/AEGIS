@@ -13,12 +13,14 @@ const data = ref<any>(null)
 const valRes = ref<any>(null)
 const resForm = reactive({ mac: '', ip: '', hostname: '' })
 const form = reactive({
-  enabled: false, engine: 'dnsmasq', interface: 'ens19', subnet: '10.120.1.0/24',
-  pool_start: '10.120.1.150', pool_end: '10.120.1.220', gateway: '10.120.1.1',
-  dns_servers: '10.120.1.104', domain: 'lan.local', lease_time: '12h', max_lease_time: '24h',
+  enabled: false, engine: 'dnsmasq', interface: '', subnet: '',
+  pool_start: '', pool_end: '', gateway: '',
+  dns_servers: '', domain: 'lan.local', lease_time: '12h', max_lease_time: '24h',
   ntp_server: '', pxe_filename: '', tftp_server: '', reservations: [] as any[],
 })
 
+const interfaceOptions = computed(() => (data.value?.interfaces || []).filter((i: any) => i.enabled && ['LAN', 'MGMT', 'DMZ'].includes(i.role)))
+const wanInterfaces = computed(() => (data.value?.interfaces || []).filter((i: any) => ['WAN', 'WAN2'].includes(i.role)).map((i: any) => i.name).join(', '))
 const tabs = computed(() => [
   { id: 'config', label: t('vw_dhcpv4.tab_config') },
   { id: 'pools', label: t('vw_dhcpv4.tab_pools') },
@@ -42,7 +44,7 @@ async function load() {
 async function save() {
   try {
     const r = await api('/api/v1/services/dhcpv4', 'POST', { ...form })
-    data.value = r; valRes.value = r.validation
+    data.value = { ...data.value, ...r }; valRes.value = r.validation
     notify(t('vw_dhcpv4.saved'), 'ok')
   } catch (e: any) { notify(e.message, 'err') }
 }
@@ -58,7 +60,7 @@ async function applyOs() {
   try {
     const r = await api('/api/v1/services/dhcpv4/apply', 'POST', {})
     valRes.value = { valid: true, tool: 'IPC fw-agent', message: t('vw_dhcpv4.apply_msg', { status: r.status, state: r.state, target: r.target }) }
-    notify(t('vw_dhcpv4.applied'), 'ok')
+    notify(t('vw_dhcpv4.applied'), 'ok'); await load()
   } catch (e: any) {
     valRes.value = { valid: false, tool: 'IPC fw-agent', message: e.message }
     notify(e.message, 'err')
@@ -84,7 +86,7 @@ onMounted(load)
 </script>
 <template>
   <div>
-    <PageHeader :title="t('vw_dhcpv4.title')" :subtitle="t('vw_dhcpv4.subtitle')" :status-label="form.enabled ? t('vw_dhcpv4.status_enabled') : t('vw_dhcpv4.status_disabled')" :status-tone="form.enabled ? 'ok' : 'muted'" :loading="loading" @refresh="load">
+    <PageHeader :title="t('vw_dhcpv4.title')" :subtitle="t('vw_dhcpv4.subtitle')" :status-label="data?.observed?.running ? t('vw_dhcpv4.status_enabled') : t('vw_dhcpv4.status_disabled')" :status-tone="data?.observed?.running ? 'ok' : 'muted'" :loading="loading" @refresh="load">
       <template #actions>
         <button class="btn btn-sec" @click="validateCfg">{{ t('vw_dhcpv4.btn_validate') }}</button>
         <button class="btn btn-primary" @click="save">{{ t('vw_dhcpv4.btn_save') }}</button>
@@ -95,6 +97,8 @@ onMounted(load)
       <span><strong>{{ t('vw_dhcpv4.observed_active', { unit: data.observed.service_unit }) }}</strong> interface <code>{{ data.observed.interface }}</code> · pool <code>{{ data.observed.pool_start }}–{{ data.observed.pool_end }}</code> · GW <code>{{ data.observed.gateway }}</code> · DNS <code>{{ data.observed.dns_servers }}</code> · MTU <code>{{ data.observed.mtu }}</code> · lease <code>{{ data.observed.lease_time }}</code></span>
       <button class="btn btn-sm btn-primary" @click="api('/api/v1/asce/import/apply','POST',{}).then(()=>{notify(t('vw_dhcpv4.imported_active'),'ok');load()}).catch((e:any)=>notify(e.message,'err'))">{{ t('vw_dhcpv4.btn_import_active') }}</button>
     </div>
+    <div v-if="data?.configuration_required" class="notice warn mb-2">{{ t('vw_dhcpv4.scope_required') }}</div>
+    <div v-if="form.enabled && !data?.observed?.running" class="notice warn mb-2">{{ t('vw_dhcpv4.pending_runtime') }}</div>
     <div v-if="valRes" class="notice mb-2" :class="valRes.valid ? 'ok' : 'warn'"><strong>{{ valRes.tool || t('vw_dhcpv4.validation_default_tool') }}:</strong> {{ valRes.message || (valRes.valid ? t('vw_dhcpv4.validation_valid') : t('vw_dhcpv4.validation_pending')) }}</div>
     <div class="grid g-4 mb-2">
       <MetricCard label="Engine" :value="form.engine" :hint="t('vw_dhcpv4.metric_engine_hint')" icon="server" tone="info" />
@@ -104,9 +108,13 @@ onMounted(load)
     </div>
     <TabBar v-model="tab" :tabs="tabs" />
     <div v-if="tab === 'config'" class="card">
-      <div class="switch-row mb-2"><div><strong>{{ t('vw_dhcpv4.enable_server') }}</strong><span>{{ t('vw_dhcpv4.enable_server_hint') }}</span></div><input type="checkbox" class="toggle" v-model="form.enabled" /></div>
+      <div class="switch-row mb-2"><div><strong>{{ t('vw_dhcpv4.enable_server') }}</strong><span>{{ t('vw_dhcpv4.enable_server_hint') + (wanInterfaces ? ': ' + wanInterfaces : '') }}</span></div><input type="checkbox" class="toggle" v-model="form.enabled" /></div>
       <div class="form-grid">
-        <div class="field"><label>{{ t('vw_dhcpv4.field_interface') }}</label><input v-model="form.interface" class="input mono" /></div>
+        <div class="field"><label>{{ t('vw_dhcpv4.field_interface') }}</label><select v-model="form.interface" class="select mono">
+          <option value="" disabled>—</option>
+          <option v-if="form.interface && !interfaceOptions.some((i:any) => i.name === form.interface)" :value="form.interface" disabled>{{ form.interface }} ({{ t('vw_dhcpv4.status_disabled') }})</option>
+          <option v-for="i in interfaceOptions" :key="i.name" :value="i.name">{{ i.name }} — {{ i.role }} {{ i.cidr }}</option>
+        </select></div>
         <div class="field"><label>{{ t('vw_dhcpv4.field_subnet') }}</label><input v-model="form.subnet" class="input mono" /></div>
         <div class="field"><label>{{ t('vw_dhcpv4.field_gateway') }}</label><input v-model="form.gateway" class="input mono" /></div>
         <div class="field"><label>{{ t('vw_dhcpv4.field_dns') }}</label><input v-model="form.dns_servers" class="input mono" /></div>

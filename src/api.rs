@@ -130,6 +130,7 @@ impl AppState {
         }
 
         let mut ai_config = AiConfig::default();
+        ai_config.mode = crate::dns_shield::load_ai_mode();
         if let Ok(sec) = store.load_secrets() {
             ai_config.has_api_key = sec
                 .get_str("ai_api_key")
@@ -253,7 +254,9 @@ impl AppState {
                             ("display_name", Value::String("WAN".into())),
                             ("role", Value::String("WAN".into())),
                             ("enabled", Value::Bool(true)),
-                            ("ipv4_mode", Value::String("dhcp".into())),
+                            ("ipv4_mode", Value::String(sum.get_str("wan_mode").filter(|s| matches!(*s, "static" | "dhcp")).unwrap_or("dhcp").into())),
+                            ("ipv4_addresses", Value::Array(sum.get_str("wan_cidr").filter(|s| !s.is_empty()).map(|s| vec![Value::String(s.into())]).unwrap_or_default())),
+                            ("ipv4_gateway", Value::String(sum.get_str("wan_gateway").unwrap_or("").into())),
                             ("reconciliation_state", Value::String("applied".into())),
                         ])) {
                             interface_configs.push(ic);
@@ -4737,6 +4740,7 @@ fn route_api(
             if let Err(e) = ai::validate_endpoint_url(&endpoint, provider, allow_private) {
                 return ("400 Bad Request", obj(vec![("error", Value::String(e))]));
             }
+            if let Err(e)=crate::dns_shield::save_ai_mode(mode) { return ("500 Internal Server Error",obj(vec![("error",Value::String(e))])); }
             st.ai_config.provider = provider;
             st.ai_config.mode = mode;
             st.ai_config.endpoint = endpoint;
@@ -6020,6 +6024,7 @@ fn route_api(
             let obs_leases = observed.get("leases").cloned().unwrap_or(Value::Array(Vec::new()));
             if let Value::Object(ref mut m) = v {
                 m.insert("leases".into(), obs_leases);
+                m.insert("interfaces".into(), Value::Array(crate::services::dhcp_interfaces()));
                 m.insert("observed".into(), observed);
                 m.insert("rendered_preview".into(), Value::String(rendered));
             }
@@ -6048,7 +6053,10 @@ fn route_api(
             if let Err(e) = require_auth(st, req, true) { return e; }
             let cfg = crate::services::load_dhcpv4();
             let rendered = crate::services::render_dnsmasq_dhcp(&cfg);
-            ("200 OK", crate::services::validate_dnsmasq_cfg(&rendered))
+            match crate::services::validate_dhcpv4_config(&cfg) {
+                Ok(()) => ("200 OK", crate::services::validate_dnsmasq_cfg(&rendered)),
+                Err(e) => ("200 OK", obj(vec![("valid", Value::Bool(false)), ("message", Value::String(e))])),
+            }
         }
         ("GET", "/api/v1/services/dhcpv6") => {
             if let Err(e) = require_auth(st, req, false) { return e; }
@@ -6602,7 +6610,13 @@ fn route_api(
             let Ok(b) = parse_body_json(req) else { return ("400 Bad Request", obj(vec![("error", Value::String("invalid JSON".into()))])); };
             let pid = b.get_str("profile").unwrap_or("balanced");
             match crate::content_shield::apply_profile(pid) {
-                Ok(r) => { st.audit.record(cid, &sess.username, sess.role.as_str(), "content_shield_profile", pid, "ok", "synced to dns_shield"); ("200 OK", r) }
+                Ok(r) => {
+                    let Some(sock)=st.fw_socket.as_ref() else { return ("503 Service Unavailable",obj(vec![("error",Value::String("profile saved; fw-agent unavailable".into()))])); };
+                    match crate::ipc::call_agent(sock,&obj(vec![("op",Value::String("dns_shield_apply".into())),("correlation_id",Value::String(cid.into()))])) {
+                        Ok(_) => {st.audit.record(cid,&sess.username,sess.role.as_str(),"content_shield_profile",pid,"ok","applied to active resolver");("200 OK",r)}
+                        Err(e)=>("502 Bad Gateway",obj(vec![("error",Value::String(format!("profile saved; resolver apply failed: {e}")))])),
+                    }
+                }
                 Err(e) => ("400 Bad Request", obj(vec![("error", Value::String(e))])),
             }
         }

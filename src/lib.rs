@@ -60,7 +60,7 @@ pub mod vpn;
 
 pub const BUILD_VERSION: &str = match option_env!("AEGIS_BUILD_VERSION") {
     Some(v) => v,
-    None => "1.0.0",
+    None => "1.0.1-rc.4",
 };
 pub const FRONTEND_BUILD_VERSION: &str = env!("AEGIS_FRONTEND_BUILD_VERSION");
 pub const GIT_COMMIT: &str = match option_env!("AEGIS_GIT_COMMIT") {

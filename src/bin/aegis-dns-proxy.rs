@@ -201,6 +201,10 @@ fn write_stats(path: &PathBuf, engine: &DnsIntelEngine, upstream_errors: u64, pk
 }
 
 fn main() -> std::io::Result<()> {
+    if env::args().nth(1).as_deref()==Some("--render-unbound-shield") {
+        print!("{}",aegis::dns_shield::render_unbound_shield_conf(&aegis::dns_shield::default_config()));
+        return Ok(());
+    }
     let listen = env::var("AEGIS_DNS_BIND").unwrap_or_else(|_| "127.0.0.1:5353".into());
     let upstreams_raw = env::var("AEGIS_DNS_UPSTREAMS").unwrap_or_else(|_| "1.1.1.1:53,9.9.9.9:53".into());
     let stats_file = PathBuf::from(

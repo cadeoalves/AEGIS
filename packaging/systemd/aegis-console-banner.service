@@ -1,0 +1,19 @@
+[Unit]
+Description=AEGIS console Web Admin address
+After=network.target networking.service
+Before=getty@tty1.service serial-getty@ttyS0.service
+ConditionPathExists=/etc/aegis/installer-summary.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/aegis-firstboot --write-issue
+RemainAfterExit=yes
+TimeoutStartSec=15
+NoNewPrivileges=true
+ProtectHome=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/etc
+
+[Install]
+WantedBy=multi-user.target

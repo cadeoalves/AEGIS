@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Native graphical wizard; uses the same validated installer backend as serial mode."""
+import importlib.machinery
+import importlib.util
+import pathlib
+import queue
+import threading
+import tkinter as tk
+from tkinter import ttk, messagebox
+
+loader=importlib.machinery.SourceFileLoader("aegis_backend",str(pathlib.Path(__file__).with_name("aegis-installer")))
+spec=importlib.util.spec_from_loader(loader.name,loader)
+backend=importlib.util.module_from_spec(spec);loader.exec_module(backend)
+LANGS={"English (US)":"en-US","Português (Brasil)":"pt-BR","Português (Portugal)":"pt-PT","Español":"es-ES","Français":"fr-FR","Deutsch":"de-DE"}
+KEYS="welcome license storage network admin review progress done next back cancel install language intro agree disk filesystem hostname timezone lan lanip wan mode wanip gateway dhcp start end username password confirm rootpass rootconfirm channel erase warning ready error success reboot close hardware no_disk no_nic exit_busy".split()
+TEXT={
+"en-US": ["Welcome","License","Installation disk","Network","Administrator","Review","Installing","Complete","Continue","Back","Cancel","Install AEGIS","Installation language","Configure your firewall in a few steps. No disk is changed until you confirm installation.","I have read and accept GNU AGPL-3.0.","Target disk","Root filesystem","Hostname","Timezone","LAN / management","LAN IPv4 / CIDR","WAN interface","WAN addressing","WAN IPv4 / CIDR","WAN gateway","Enable DHCP on isolated LAN","DHCP pool start","DHCP pool end","Administrator username","Administrator password","Confirm password","Root password (optional)","Confirm root password","Update channel","Type the exact disk path","All data on the selected disk will be permanently erased.","Review all settings before starting.","Check configuration","Installation complete. Remove the installation media and reboot.","Reboot","Close","Detected hardware","No eligible disk detected. Mounted, read-only and removable disks are excluded.","No network interface detected.","Installation is running. Please wait."],
+"pt-BR": ["Boas-vindas","Licença","Disco de instalação","Rede","Administrador","Revisão","Instalação","Concluído","Continuar","Voltar","Cancelar","Instalar AEGIS","Idioma da instalação","Configure seu firewall em poucas etapas. Nenhum disco será alterado antes da confirmação.","Li e aceito a licença GNU AGPL-3.0.","Disco de destino","Sistema de arquivos","Nome do equipamento","Fuso horário","LAN / gerenciamento","IPv4 LAN / CIDR","Interface WAN","Endereçamento WAN","IPv4 WAN / CIDR","Gateway WAN","Ativar DHCP na LAN isolada","Início do pool DHCP","Fim do pool DHCP","Usuário administrador","Senha do administrador","Confirmar senha","Senha root (opcional)","Confirmar senha root","Canal de atualização","Digite o caminho exato do disco","Todos os dados do disco escolhido serão apagados permanentemente.","Revise as configurações antes de iniciar.","Verificar configuração","Instalação concluída. Remova a mídia de instalação e reinicie.","Reiniciar","Fechar","Hardware detectado","Nenhum disco elegível. Discos montados, somente leitura e removíveis são excluídos.","Nenhuma interface de rede detectada.","A instalação está em andamento. Aguarde."],
+"pt-PT": ["Bem-vindo","Licença","Disco de instalação","Rede","Administrador","Revisão","Instalação","Concluído","Continuar","Voltar","Cancelar","Instalar AEGIS","Idioma da instalação","Configure a sua firewall em poucos passos. Nenhum disco será alterado antes da confirmação.","Li e aceito a licença GNU AGPL-3.0.","Disco de destino","Sistema de ficheiros","Nome do equipamento","Fuso horário","LAN / gestão","IPv4 LAN / CIDR","Interface WAN","Endereçamento WAN","IPv4 WAN / CIDR","Gateway WAN","Ativar DHCP na LAN isolada","Início da gama DHCP","Fim da gama DHCP","Utilizador administrador","Palavra-passe do administrador","Confirmar palavra-passe","Palavra-passe root (opcional)","Confirmar palavra-passe root","Canal de atualização","Escreva o caminho exato do disco","Todos os dados do disco selecionado serão apagados permanentemente.","Reveja as configurações antes de começar.","Verificar configuração","Instalação concluída. Retire o suporte de instalação e reinicie.","Reiniciar","Fechar","Hardware detetado","Nenhum disco elegível. Discos montados, só de leitura e amovíveis são excluídos.","Nenhuma interface de rede detetada.","A instalação está em curso. Aguarde."],
+"es-ES": ["Bienvenida","Licencia","Disco de instalación","Red","Administrador","Revisión","Instalación","Completado","Continuar","Atrás","Cancelar","Instalar AEGIS","Idioma de instalación","Configure su cortafuegos en pocos pasos. No se modificará el disco hasta confirmar.","He leído y acepto la licencia GNU AGPL-3.0.","Disco de destino","Sistema de archivos","Nombre del equipo","Zona horaria","LAN / gestión","IPv4 LAN / CIDR","Interfaz WAN","Direccionamiento WAN","IPv4 WAN / CIDR","Puerta de enlace WAN","Activar DHCP en LAN aislada","Inicio del rango DHCP","Fin del rango DHCP","Usuario administrador","Contraseña de administrador","Confirmar contraseña","Contraseña root (opcional)","Confirmar contraseña root","Canal de actualización","Escriba la ruta exacta del disco","Todos los datos del disco elegido se borrarán permanentemente.","Revise los ajustes antes de empezar.","Comprobar configuración","Instalación finalizada. Retire el medio y reinicie.","Reiniciar","Cerrar","Hardware detectado","No hay discos elegibles. Se excluyen discos montados, de solo lectura y extraíbles.","No se detectó una interfaz de red.","La instalación está en curso. Espere."],
+"fr-FR": ["Bienvenue","Licence","Disque d’installation","Réseau","Administrateur","Vérification","Installation","Terminé","Continuer","Retour","Annuler","Installer AEGIS","Langue d’installation","Configurez votre pare-feu en quelques étapes. Aucun disque ne sera modifié avant confirmation.","J’ai lu et j’accepte la licence GNU AGPL-3.0.","Disque cible","Système de fichiers","Nom d’hôte","Fuseau horaire","LAN / gestion","IPv4 LAN / CIDR","Interface WAN","Adressage WAN","IPv4 WAN / CIDR","Passerelle WAN","Activer DHCP sur le LAN isolé","Début de plage DHCP","Fin de plage DHCP","Identifiant administrateur","Mot de passe administrateur","Confirmer le mot de passe","Mot de passe root (facultatif)","Confirmer le mot de passe root","Canal de mise à jour","Saisissez le chemin exact du disque","Toutes les données du disque sélectionné seront définitivement effacées.","Vérifiez les paramètres avant de commencer.","Vérifier la configuration","Installation terminée. Retirez le support et redémarrez.","Redémarrer","Fermer","Matériel détecté","Aucun disque éligible. Les disques montés, en lecture seule et amovibles sont exclus.","Aucune interface réseau détectée.","Installation en cours. Veuillez patienter."],
+"de-DE": ["Willkommen","Lizenz","Installationsdatenträger","Netzwerk","Administrator","Überprüfung","Installation","Fertig","Weiter","Zurück","Abbrechen","AEGIS installieren","Installationssprache","Konfigurieren Sie Ihre Firewall in wenigen Schritten. Kein Datenträger wird vor der Bestätigung verändert.","Ich habe die GNU AGPL-3.0 gelesen und akzeptiere sie.","Zieldatenträger","Dateisystem","Hostname","Zeitzone","LAN / Verwaltung","LAN IPv4 / CIDR","WAN-Schnittstelle","WAN-Adressierung","WAN IPv4 / CIDR","WAN-Gateway","DHCP im isolierten LAN aktivieren","DHCP-Pool Start","DHCP-Pool Ende","Administratorname","Administratorpasswort","Passwort bestätigen","Root-Passwort (optional)","Root-Passwort bestätigen","Update-Kanal","Exakten Datenträgerpfad eingeben","Alle Daten des gewählten Datenträgers werden dauerhaft gelöscht.","Prüfen Sie die Einstellungen vor dem Start.","Konfiguration prüfen","Installation abgeschlossen. Installationsmedium entfernen und neu starten.","Neustart","Schließen","Erkannte Hardware","Keine geeigneten Datenträger. Eingehängte, schreibgeschützte und Wechseldatenträger sind ausgeschlossen.","Keine Netzwerkschnittstelle erkannt.","Installation läuft. Bitte warten."]
+}
+assert all(len(x)==len(KEYS) for x in TEXT.values())
+EXTRA_KEYS="confirm_install failed failed_hint return_review current_phase detail disk_summary running done_hint".split()
+EXTRA={
+"en-US":["Confirm installation","Installation failed","Installation stopped. The system may be incomplete. Review the diagnostic below before retrying.","Review settings","Current phase","Technical details","Selected disk","Installing components…","Installation finished successfully."],
+"pt-BR":["Confirmar instalação","Falha na instalação","A instalação foi interrompida. O sistema pode estar incompleto. Verifique o diagnóstico abaixo antes de tentar novamente.","Revisar configurações","Etapa atual","Detalhes técnicos","Disco selecionado","Instalando componentes…","Instalação finalizada com sucesso."],
+"pt-PT":["Confirmar instalação","Falha na instalação","A instalação foi interrompida. O sistema pode estar incompleto. Verifique o diagnóstico antes de tentar novamente.","Rever configurações","Etapa atual","Detalhes técnicos","Disco selecionado","A instalar componentes…","Instalação concluída com sucesso."],
+"es-ES":["Confirmar instalación","Error de instalación","La instalación se detuvo. El sistema puede estar incompleto. Revise el diagnóstico antes de reintentar.","Revisar configuración","Fase actual","Detalles técnicos","Disco seleccionado","Instalando componentes…","Instalación finalizada correctamente."],
+"fr-FR":["Confirmer l’installation","Échec de l’installation","L’installation s’est arrêtée. Le système peut être incomplet. Vérifiez le diagnostic avant de réessayer.","Revoir les paramètres","Étape actuelle","Détails techniques","Disque sélectionné","Installation des composants…","Installation terminée avec succès."],
+"de-DE":["Installation bestätigen","Installation fehlgeschlagen","Die Installation wurde angehalten. Das System ist möglicherweise unvollständig. Prüfen Sie die Diagnose vor einem erneuten Versuch.","Einstellungen prüfen","Aktuelle Phase","Technische Details","Gewählter Datenträger","Komponenten werden installiert…","Installation erfolgreich abgeschlossen."]
+}
+PHASES={
+"en-US":["Prepare disk","Extract system","Configure network","Create administrator","Validate services","Install bootloader"],
+"pt-BR":["Preparar disco","Extrair sistema","Configurar rede","Criar administrador","Validar serviços","Instalar bootloader"],
+"pt-PT":["Preparar disco","Extrair sistema","Configurar rede","Criar administrador","Validar serviços","Instalar gestor de arranque"],
+"es-ES":["Preparar disco","Extraer sistema","Configurar red","Crear administrador","Validar servicios","Instalar gestor de arranque"],
+"fr-FR":["Préparer le disque","Extraire le système","Configurer le réseau","Créer l’administrateur","Valider les services","Installer le chargeur"],
+"de-DE":["Datenträger vorbereiten","System entpacken","Netzwerk konfigurieren","Administrator erstellen","Dienste prüfen","Bootloader installieren"]
+}
+assert all(len(x)==len(EXTRA_KEYS) for x in EXTRA.values())
+class Wizard:
+    def __init__(self,root,hw=None,install=None):
+        self.root=root;self.hw=hw if hw is not None else backend.detect_hardware()
+        self.install=install or backend.perform_install
+        self.step=0;self.busy=False;self.finished=False;self.failed=False;self.phase=0;self.events=queue.Queue();self.exit_code=2
+        self.locale=tk.StringVar(value="English (US)");self.accept=tk.BooleanVar(value=False);self.dhcp=tk.BooleanVar(value=False)
+        self.v={k:tk.StringVar(value=v) for k,v in {"target_disk":"","filesystem":"ext4","hostname":"aegis-fw","timezone":"UTC","lan_interface":"","lan_cidr":"192.168.10.1/24","wan_interface":"none","wan_mode":"dhcp","wan_cidr":"","wan_gateway":"","dhcp_start":"192.168.10.100","dhcp_end":"192.168.10.199","admin_username":"admin","admin_password":"","confirm":"","root_password":"","rootconfirm":"","update_channel":"stable","wipe_confirmed":""}.items()}
+        root.title("AEGIS Firewall • Installer");root.geometry("1120x760");root.minsize(800,600);root.configure(bg="#f3f5f8")
+        root.protocol("WM_DELETE_WINDOW",self.cancel)
+        st=ttk.Style(root);st.theme_use("clam");st.configure(".",font=("DejaVu Sans",11));st.configure("TEntry",padding=7);st.configure("TCombobox",padding=6);st.configure("TButton",padding=(16,9));st.configure("Accent.TButton",background="#1765a6",foreground="#ffffff",borderwidth=0);st.map("Accent.TButton",background=[("active","#12558f"),("disabled","#b6c3ca")]);st.configure("TProgressbar",background="#1765a6",troughcolor="#e2e8ec")
+        self.sidebar=tk.Frame(root,bg="#182638",width=236);self.sidebar.pack(side="left",fill="y");self.sidebar.pack_propagate(False)
+        content=tk.Frame(root,bg="#f3f5f8");content.pack(side="left",fill="both",expand=True)
+        self.header=tk.Label(content,font=("DejaVu Sans",25,"bold"),fg="#22303a",bg="#f3f5f8",anchor="w");self.header.pack(fill="x",padx=30,pady=(22,12))
+        self.footer=tk.Frame(content,bg="#f3f5f8");self.footer.pack(side="bottom",fill="x",padx=28,pady=16)
+        self.viewport=tk.Canvas(content,bg="#ffffff",highlightthickness=1,highlightbackground="#dce1e5");bar=ttk.Scrollbar(content,orient="vertical",command=self.viewport.yview);self.viewport.configure(yscrollcommand=bar.set);bar.pack(side="right",fill="y",padx=(0,12));self.viewport.pack(side="left",fill="both",expand=True,padx=(28,0),pady=2)
+        self.body=tk.Frame(self.viewport,bg="#ffffff",padx=24,pady=18);self.window=self.viewport.create_window(0,0,anchor="nw",window=self.body)
+        self.body.bind("<Configure>",lambda e:self.viewport.configure(scrollregion=self.viewport.bbox("all")));self.viewport.bind("<Configure>",lambda e:self.viewport.itemconfigure(self.window,width=e.width))
+        self.render()
+    def t(self,k):
+        loc=LANGS[self.locale.get()]
+        return dict(zip(KEYS+EXTRA_KEYS,TEXT[loc]+EXTRA[loc]))[k]
+    def disk_details(self,path):
+        d=next((x for x in self.hw["disks"] if x["path"]==path),None)
+        return f"{path}  ·  {d['model']}  ·  {d['size']}" if d else path
+    def label(self,parent,text,**kwargs):return tk.Label(parent,text=text,bg="#ffffff",fg="#26333d",anchor="w",justify="left",font=("DejaVu Sans",11),**kwargs)
+    def row(self,k,var,values=None,password=False):
+        frame=tk.Frame(self.body,bg="#fff");frame.pack(fill="x",pady=5);self.label(frame,self.t(k),width=28).pack(side="left")
+        if values is not None:w=ttk.Combobox(frame,textvariable=self.v[var],values=values,state="readonly")
+        else:w=ttk.Entry(frame,textvariable=self.v[var],show="●" if password else "")
+        w.pack(side="left",fill="x",expand=True);return w
+    def render(self):
+        for frame in (self.sidebar,self.body,self.footer):
+            for child in frame.winfo_children():child.destroy()
+        self.viewport.yview_moveto(0)
+        brand=tk.Canvas(self.sidebar,width=220,height=120,bg="#182638",highlightthickness=0);brand.pack(pady=(13,5))
+        art=pathlib.Path("/usr/share/aegis/installer/aegis-shield.png")
+        if art.is_file():
+            self.logo=tk.PhotoImage(file=art);brand.create_image(110,39,image=self.logo)
+        else:
+            brand.create_polygon(110,10,140,21,140,48,110,71,80,48,80,21,fill="#283c46",outline="#40b5c2",width=3)
+            brand.create_text(110,39,text="A",fill="white",font=("DejaVu Sans",22,"bold"))
+        brand.create_text(110,94,text="AEGIS FIREWALL",fill="#eaf2f4",font=("DejaVu Sans",13,"bold"))
+        steps=("welcome","license","storage","network","admin","review","progress","done")
+        for i,k in enumerate(steps):
+            selected=i==self.step
+            tk.Label(self.sidebar,text=("✓  " if i<self.step else "●  " if selected else "○  ")+self.t(k),bg="#1765a6" if selected else "#182638",fg="#ffffff" if selected or i<self.step else "#a5b0bc",anchor="w",padx=16,pady=11,font=("DejaVu Sans",11,"bold" if selected else "normal")).pack(fill="x",padx=9,pady=2)
+        self.header.config(text=self.t("failed" if self.step==6 and self.failed else steps[self.step]))
+        if self.step==0:
+            self.label(self.body,self.t("intro"),wraplength=500).pack(fill="x",pady=(6,22));self.label(self.body,self.t("language")).pack(anchor="w")
+            cb=ttk.Combobox(self.body,textvariable=self.locale,values=list(LANGS),state="readonly",width=32);cb.pack(anchor="w",pady=(6,24));cb.bind("<<ComboboxSelected>>",lambda e:self.render())
+            self.label(self.body,self.t("hardware")+": "+self.hw["boot_mode"]+"  •  "+str(self.hw["mem_gb"])+" GiB").pack(anchor="w")
+            self.label(self.body,self.hw["cpu"],wraplength=500).pack(anchor="w",pady=(3,14))
+            diagram=tk.Canvas(self.body,bg="#eef4f6",height=115,highlightthickness=0);diagram.pack(fill="x",pady=10)
+            def draw(e):
+                diagram.delete("all");w=max(e.width,360);cy=52
+                for x,txt in ((w*.17,"WAN"),(w*.5,"AEGIS"),(w*.83,"LAN")):
+                    diagram.create_rectangle(x-43,cy-24,x+43,cy+24,fill="#fff",outline="#a9c5cd",width=2);diagram.create_text(x,cy,text=txt,fill="#23434d",font=("DejaVu Sans",11,"bold"))
+                for a,b in ((w*.17+43,w*.5-43),(w*.5+43,w*.83-43)):diagram.create_line(a,cy,b,cy,fill="#1765a6",width=3,arrow="last")
+            diagram.bind("<Configure>",draw)
+        elif self.step==1:
+            self.label(self.body,"GNU Affero General Public License • Version 3").pack(anchor="w",pady=(0,8))
+            holder=tk.Frame(self.body,bg="#fff");holder.pack(fill="both",expand=True)
+            txt=tk.Text(holder,height=13,wrap="word",font=("DejaVu Sans",10),bg="#f8fafb",fg="#26333d",relief="flat",padx=10,pady=10);sc=ttk.Scrollbar(holder,command=txt.yview);txt.configure(yscrollcommand=sc.set);sc.pack(side="right",fill="y");txt.pack(side="left",fill="both",expand=True);txt.insert("1.0",backend.license_path().read_text());txt.configure(state="disabled")
+            ttk.Checkbutton(self.body,text=self.t("agree"),variable=self.accept).pack(anchor="w",pady=16)
+        elif self.step==2:
+            disks=self.hw["disks"];self.row("disk","target_disk",[d["path"] for d in disks])
+            for d in disks:self.label(self.body,f"{d['path']}   •   {d['size']}   •   {d['model']} ({d['tran']})",wraplength=500).pack(anchor="w",pady=3)
+            if not disks:self.label(self.body,self.t("no_disk"),wraplength=500).pack(fill="x")
+            self.row("filesystem","filesystem",["ext4","xfs"]);self.label(self.body,self.t("warning"),wraplength=500).pack(fill="x",pady=16)
+        elif self.step==3:
+            names=[n["name"] for n in self.hw["nics"]]
+            self.row("hostname","hostname");self.row("timezone","timezone");self.row("lan","lan_interface",names);self.row("lanip","lan_cidr");self.row("wan","wan_interface",["none"]+names);self.row("mode","wan_mode",["dhcp","static"]);self.row("wanip","wan_cidr");self.row("gateway","wan_gateway")
+            ttk.Checkbutton(self.body,text=self.t("dhcp"),variable=self.dhcp).pack(anchor="w",pady=6);self.row("start","dhcp_start");self.row("end","dhcp_end")
+            if not names:self.label(self.body,self.t("no_nic")).pack(anchor="w")
+            for n in self.hw["nics"]:self.label(self.body,f"{n['name']} • {n['mac']} • {n['state']}").pack(anchor="w",pady=1)
+        elif self.step==4:
+            for k,v in (("username","admin_username"),("password","admin_password"),("confirm","confirm"),("rootpass","root_password"),("rootconfirm","rootconfirm")):self.row(k,v,password=k!="username")
+            self.row("channel","update_channel",["stable","rc","beta"])
+        elif self.step==5:
+            self.label(self.body,self.t("ready"),wraplength=560).pack(anchor="w",pady=(0,12))
+            diskcard=tk.Frame(self.body,bg="#eaf2fa",padx=16,pady=12);diskcard.pack(fill="x",pady=(0,12))
+            tk.Label(diskcard,text=self.t("disk_summary"),bg="#eaf2fa",fg="#3c5974",font=("DejaVu Sans",10)).pack(anchor="w")
+            tk.Label(diskcard,text=self.disk_details(self.v["target_disk"].get()),bg="#eaf2fa",fg="#173b60",font=("DejaVu Sans",13,"bold"),wraplength=540,justify="left").pack(anchor="w",pady=(3,0))
+            grid=tk.Frame(self.body,bg="#fff");grid.pack(fill="x")
+            for i,(k,v) in enumerate((("filesystem","filesystem"),("hostname","hostname"),("timezone","timezone"),("lan","lan_interface"),("lanip","lan_cidr"),("wan","wan_interface"),("mode","wan_mode"),("username","admin_username"),("channel","update_channel"))):
+                card=tk.Frame(grid,bg="#f3f5f8",padx=10,pady=7);card.grid(row=i//2,column=i%2,sticky="nsew",padx=3,pady=3)
+                tk.Label(card,text=self.t(k),bg="#f3f5f8",fg="#586979",font=("DejaVu Sans",9),anchor="w").pack(fill="x")
+                tk.Label(card,text=self.v[v].get(),bg="#f3f5f8",fg="#19354e",font=("DejaVu Sans",11,"bold"),anchor="w").pack(fill="x")
+            grid.columnconfigure((0,1),weight=1)
+            if self.dhcp.get():self.label(self.body,self.t("dhcp")+": "+self.v["dhcp_start"].get()+" – "+self.v["dhcp_end"].get(),wraplength=560).pack(anchor="w",pady=8)
+            tk.Label(self.body,text=self.t("warning"),bg="#fff1df",fg="#8a3c11",justify="left",wraplength=540,padx=12,pady=12).pack(fill="x",pady=(12,0))
+        elif self.step==6:
+            status=tk.Frame(self.body,bg="#eef4fa",padx=14,pady=12);status.pack(fill="x",pady=(0,12))
+            tk.Label(status,text=self.t("current_phase"),bg="#eef4fa",fg="#4a637b",font=("DejaVu Sans",10)).pack(anchor="w")
+            self.phase_label=tk.Label(status,text=self.t("running"),bg="#eef4fa",fg="#183a5a",font=("DejaVu Sans",15,"bold"),anchor="w");self.phase_label.pack(fill="x",pady=(4,6))
+            self.progress=ttk.Progressbar(status,length=460,maximum=6);self.progress.pack(fill="x")
+            self.phase_badges=[]
+            phases=tk.Frame(self.body,bg="#ffffff");phases.pack(fill="x",pady=(0,12))
+            for i,title in enumerate(PHASES[LANGS[self.locale.get()]]):
+                badge=tk.Label(phases,text="○  "+title,bg="#f3f5f8",fg="#506377",anchor="w",font=("DejaVu Sans",10),padx=8,pady=6)
+                badge.grid(row=i//2,column=i%2,sticky="nsew",padx=3,pady=3);self.phase_badges.append(badge)
+            phases.columnconfigure((0,1),weight=1)
+            self.error_box=tk.Label(self.body,text="",bg="#fff1ef",fg="#9e2924",justify="left",wraplength=550,padx=12,pady=10)
+            self.label(self.body,self.t("detail")).pack(anchor="w",pady=(0,5))
+            log_frame=tk.Frame(self.body,bg="#182638");log_frame.pack(fill="both",expand=True)
+            self.logs=tk.Text(log_frame,height=13,state="disabled",wrap="word",bg="#182638",fg="#e8eef2",font=("DejaVu Sans Mono",10),relief="flat",padx=12,pady=10)
+            sb=ttk.Scrollbar(log_frame,command=self.logs.yview);self.logs.configure(yscrollcommand=sb.set);sb.pack(side="right",fill="y");self.logs.pack(side="left",fill="both",expand=True)
+        else:
+            self.label(self.body,self.t("success"),wraplength=500).pack(anchor="w",pady=(8,20));self.label(self.body,"Web Admin: https://"+self.v["lan_cidr"].get().split("/")[0]+"/").pack(anchor="w")
+        if self.step<6:
+            ttk.Button(self.footer,text=self.t("cancel"),command=self.cancel).pack(side="left")
+            ttk.Button(self.footer,text=self.t("install" if self.step==5 else "next"),style="Accent.TButton",command=self.next).pack(side="right")
+            if self.step:ttk.Button(self.footer,text=self.t("back"),command=lambda:self.move(-1)).pack(side="right",padx=8)
+        elif self.step==7:ttk.Button(self.footer,text=self.t("reboot"),style="Accent.TButton",command=self.complete).pack(side="right")
+    def move(self,n):self.step+=n;self.render()
+    def config(self):
+        c={k:v.get() for k,v in self.v.items() if k not in ("confirm","rootconfirm")}
+        if c["wan_interface"]=="none":c.update(wan_interface="",wan_mode="none")
+        c.update(locale=LANGS[self.locale.get()],license_accepted=self.accept.get(),license_sha256=backend.license_sha256(),dhcp_enabled=self.dhcp.get(),dhcp_interface=c["lan_interface"])
+        return c
+    def next(self):
+        if self.step==1 and not self.accept.get():messagebox.showwarning(self.t("error"),self.t("agree"));return
+        if self.step==2 and self.v["target_disk"].get() not in {d["path"] for d in self.hw["disks"]}:messagebox.showwarning(self.t("error"),self.t("disk"));return
+        if self.step==4 and (self.v["admin_password"].get()!=self.v["confirm"].get() or self.v["root_password"].get()!=self.v["rootconfirm"].get()):messagebox.showwarning(self.t("error"),self.t("confirm"));return
+        if self.step!=5:self.move(1);return
+        cfg=self.config();cfg["wipe_confirmed"]=cfg["target_disk"];errs=backend.validate_profile(cfg)
+        if errs:messagebox.showwarning(self.t("error"),"\n".join(errs));return
+        if not messagebox.askyesno(self.t("confirm_install"),self.disk_details(cfg["target_disk"])+"\n\n"+self.t("warning"),default="no"):return
+        self.failed=False;self.phase=0;self.busy=True;self.move(1)
+        def work():
+            try:self.install(cfg,progress=lambda line:self.events.put(("log",line)));self.events.put(("done",""))
+            except Exception as e:
+                try:
+                    with pathlib.Path("/var/log/aegis-installer.log").open("a") as log:log.write("Installation failed: "+str(e)+"\n")
+                except OSError:pass
+                self.events.put(("error",str(e)))
+        threading.Thread(target=work,daemon=True).start();self.root.after(100,self.poll)
+    def poll(self):
+        try:
+            while True:
+                k,text=self.events.get_nowait()
+                if k=="done":
+                    self.progress["value"]=6;self.busy=False;self.finished=True;self.exit_code=0;self.move(1);return
+                self.logs.configure(state="normal");self.logs.insert("end",text+"\n");self.logs.see("end");self.logs.configure(state="disabled")
+                if k=="error":
+                    self.busy=False;self.failed=True
+                    self.header.config(text=self.t("failed"))
+                    self.phase_label.config(text=self.t("failed"),fg="#9e2924")
+                    if self.phase:self.phase_badges[self.phase-1].config(bg="#ffe7e4",fg="#9e2924",text="×  "+PHASES[LANGS[self.locale.get()]][self.phase-1])
+                    self.error_box.config(text=self.t("failed_hint")+"\n"+text[:600]);self.error_box.pack(fill="x",before=self.logs.master,pady=(0,10))
+                    ttk.Button(self.footer,text=self.t("close"),command=self.cancel).pack(side="left")
+                    ttk.Button(self.footer,text=self.t("return_review"),style="Accent.TButton",command=lambda:self.move(-1)).pack(side="right");return
+                if text.startswith("[") and "/6]" in text:
+                    try:
+                        self.phase=int(text[1]);self.progress["value"]=self.phase-1
+                        titles=PHASES[LANGS[self.locale.get()]]
+                        self.phase_label.config(text=f"{self.phase}/6  ·  {titles[self.phase-1]}")
+                        for i,badge in enumerate(self.phase_badges):
+                            badge.config(text=("✓  " if i<self.phase-1 else "●  " if i==self.phase-1 else "○  ")+titles[i],bg="#e2f1e8" if i<self.phase-1 else "#dcebf9" if i==self.phase-1 else "#f3f5f8",fg="#236842" if i<self.phase-1 else "#173b60" if i==self.phase-1 else "#506377")
+                    except (ValueError,IndexError):pass
+        except queue.Empty:pass
+        if self.busy:self.root.after(100,self.poll)
+    def cancel(self):
+        if self.busy:messagebox.showwarning(self.t("progress"),self.t("exit_busy"));return
+        self.root.destroy()
+    def complete(self):self.exit_code=0;self.root.destroy()
+if __name__=="__main__":
+    root=tk.Tk();wizard=Wizard(root);root.overrideredirect(True);root.geometry(f"{root.winfo_screenwidth()}x{root.winfo_screenheight()}+0+0");root.mainloop()
+    pathlib.Path("/run/aegis-installer-gui.result").write_text(str(wizard.exit_code))
+    raise SystemExit(wizard.exit_code)

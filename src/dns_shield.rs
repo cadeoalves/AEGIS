@@ -15,6 +15,9 @@ use std::process::Command;
 
 pub const DNS_SHIELD_DIR: &str = "/var/lib/aegis/dns_shield";
 const CFG_FILE: &str = "/var/lib/aegis/dns_shield/config.json";
+pub const AI_MODE_FILE: &str = "/var/lib/aegis/dns_shield/ai-mode.json";
+pub const AI_STATE_FILE: &str = "/var/lib/aegis/dns_shield/ai-observation.json";
+pub const UNBOUND_SHIELD_CONF: &str = "/etc/unbound/unbound.conf.d/aegis-dns-shield.conf";
 pub const DNSMASQ_SHIELD_CONF: &str = "/etc/dnsmasq.d/aegis-dns-shield.conf";
 
 pub const CATEGORIES: &[(&str, &str, &str)] = &[
@@ -33,8 +36,8 @@ pub const CATEGORIES: &[(&str, &str, &str)] = &[
 /// Production lists can be imported via Filter List Manager with SSRF protection.
 pub fn category_seed_domains(cat: &str) -> &'static [&'static str] {
     match cat {
-        "ads" => &["ads.aegis-test.invalid", "ads-test.aegis.lab", "doubleclick-test.aegis.lab"],
-        "tracking" => &["tracker-test.aegis.lab", "telemetry-test.aegis.lab", "pixel.aegis-test.invalid"],
+        "ads" => &["ads.aegis-test.invalid", "ads-test.aegis.lab", "doubleclick-test.aegis.lab", "doubleclick.net", "googlesyndication.com", "googleadservices.com", "adservice.google.com", "adnxs.com", "adsrvr.org", "ads.pubmatic.com", "rubiconproject.com", "criteo.com"],
+        "tracking" => &["tracker-test.aegis.lab", "telemetry-test.aegis.lab", "pixel.aegis-test.invalid", "scorecardresearch.com", "quantserve.com", "demdex.net", "imrworldwide.com", "analytics.google.com", "google-analytics.com", "hotjar.io"],
         "malware" => &["malware-test.aegis.lab", "c2-test.aegis.lab"],
         "phishing" => &["phishing-test.aegis.lab"],
         "cryptomining" => &["miner-test.aegis.lab"],
@@ -72,7 +75,7 @@ pub fn default_config() -> Value {
         ("block_external_dns_53", Value::Bool(false)),
         ("ai_async_classification", Value::Bool(true)),
         ("categories", Value::Object(cats)),
-        ("allowlist", Value::Array(vec![Value::String("fw.aegis.lab".into()), Value::String("debian.org".into())])),
+        ("allowlist", Value::Array(vec![Value::String("fw.aegis.lab".into()), Value::String("debian.org".into()), Value::String("github.com".into()), Value::String("githubusercontent.com".into()), Value::String("githubassets.com".into())])),
         ("blocklist", Value::Array(Vec::new())),
         ("sources", Value::Array(vec![
             obj(vec![("id", Value::String("hagezi".into())), ("name", Value::String("HaGeZi Multi Pro (compatible)".into())), ("url", Value::String("https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/pro.txt".into())), ("format", Value::String("plain".into())), ("license", Value::String("GPL-3.0".into())), ("enabled", Value::Bool(false)), ("last_count", Value::Number(0.0))]),
@@ -82,6 +85,22 @@ pub fn default_config() -> Value {
         ])),
         ("updated_epoch", Value::Number(now_epoch() as f64)),
     ])
+}
+
+pub fn load_ai_mode() -> crate::ai::AiMode {
+    fs::read_to_string(AI_MODE_FILE).ok().and_then(|s|parse(&s).ok())
+        .and_then(|v|v.get_str("mode").and_then(crate::ai::AiMode::parse))
+        .unwrap_or(crate::ai::AiMode::Advisory)
+}
+
+pub fn save_ai_mode(mode: crate::ai::AiMode) -> Result<(), String> {
+    let v=obj(vec![("mode",Value::String(mode.as_str().into()))]);
+    atomic_write_file(Path::new(AI_MODE_FILE), v.to_json_string().as_bytes(), Some(0o640)).map_err(|e|e.to_string())
+}
+
+pub fn native_unbound() -> bool {
+    Path::new("/etc/unbound/unbound.conf.d/aegis-installer-lan.conf").exists()
+        || Path::new(UNBOUND_SHIELD_CONF).exists()
 }
 
 pub fn load_config() -> Value {
@@ -121,6 +140,7 @@ pub fn normalize_domain(raw: &str) -> Option<String> {
         return None;
     }
     // Reject IP literals as domain rules
+    if s.split('.').any(|p| p.is_empty() || p.len()>63 || p.starts_with('-') || p.ends_with('-')) { return None; }
     if s.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())) {
         return None;
     }
@@ -225,6 +245,36 @@ pub fn evaluate_domain(cfg: &Value, raw_domain: &str) -> Value {
     obj(vec![("domain", Value::String(dom)), ("decision", Value::String("allow".into())), ("layer", Value::String("DNS Shield".into())), ("category", Value::String("none".into())), ("reason", Value::String("No blocking rule matched".into()))])
 }
 
+/// The native appliance uses Unbound on LAN:53 (DHCP remains port=0).
+/// A more-specific transparent zone overrides an ancestor's blocked zone.
+pub fn render_unbound_shield_conf(cfg: &Value) -> String {
+    let mut out = String::from("# AEGIS DNS Shield — managed\nserver:\n");
+    if cfg.get_bool("enabled").unwrap_or(true) {out.push_str("  log-queries: yes\n  log-local-actions: yes\n");} else {out.push_str("  log-queries: no\n  log-local-actions: no\n");}
+    if !cfg.get_bool("enabled").unwrap_or(true) { return out; }
+    let mut allow = BTreeSet::new();
+    let mut block = BTreeSet::new();
+    for (key, set) in [("allowlist", &mut allow), ("blocklist", &mut block)] {
+        if let Some(arr) = cfg.get(key).and_then(|v| v.as_array()) {
+            for v in arr { if let Some(d) = v.as_str().and_then(normalize_domain) { set.insert(d); } }
+        }
+    }
+    if let Some(Value::Object(cats)) = cfg.get("categories") {
+        for (cat,on) in cats {
+            if on.as_bool().unwrap_or(false) {
+                for d in category_seed_domains(cat) { block.insert((*d).into()); }
+            }
+        }
+    }
+    let kind=if cfg.get_str("response_mode")==Some("zero_ip") {"always_null"} else {"always_nxdomain"};
+    for d in block.iter().filter(|d| !allow.iter().any(|a|domain_matches(d,a))) {
+        out.push_str(&format!("  local-zone: \"{d}.\" {kind}\n"));
+    }
+    for d in allow.iter().filter(|a| block.iter().any(|b|domain_matches(a,b))) {
+        out.push_str(&format!("  local-zone: \"{d}.\" transparent\n"));
+    }
+    out
+}
+
 /// Renders `/etc/dnsmasq.d/aegis-dns-shield.conf` from active DNS Shield config (zero port conflicts!).
 pub fn render_dnsmasq_shield_conf(cfg: &Value) -> String {
     if !cfg.get_bool("enabled").unwrap_or(true) {
@@ -265,6 +315,13 @@ pub fn render_dnsmasq_shield_conf(cfg: &Value) -> String {
 
 /// Real DNS stats & recent query log parsed from journald (`aegis-lab-dnsmasq` or `dnsmasq`). Zero mock data!
 pub fn live_stats() -> Value {
+    if native_unbound() {
+        if let Some(v)=fs::read_to_string(AI_STATE_FILE).ok().and_then(|s|parse(&s).ok()).filter(|v|now_epoch().saturating_sub(v.get_u64("timestamp").unwrap_or(0))<90).and_then(|v|v.get("stats").cloned()) { return v; }
+    }
+    collect_live_stats()
+}
+
+pub fn collect_live_stats() -> Value {
     let mut total = 0u64;
     let mut blocked = 0u64;
     let mut cached = 0u64;
@@ -327,6 +384,29 @@ pub fn live_stats() -> Value {
             if total > 0 { break; }
         }
     }
+    if Path::new(UNBOUND_SHIELD_CONF).exists() {
+        total=0; blocked=0; cached=0; domains.clear(); blocked_domains.clear(); clients.clear(); recent.clear();
+        collector_ok=false;
+        if let Ok(o)=Command::new("journalctl").args(["-u","unbound","--no-pager","-n","500","--since","2 minutes ago","-o","short-unix"]).output() {
+            collector_ok=o.status.success();
+            let cfg=load_config();
+            for ln in String::from_utf8_lossy(&o.stdout).lines() {
+                let Some(rest)=ln.split("info: ").nth(1) else { continue; };
+                let p:Vec<&str>=rest.split_whitespace().collect();
+                if p.len()!=4 || p[0].parse::<std::net::IpAddr>().is_err() || p[3]!="IN" {continue;}
+                let Some(domain)=normalize_domain(p[1]) else {continue;};
+                let ts=ln.split_whitespace().next().and_then(|s|s.split('.').next()).and_then(|s|s.parse::<u64>().ok()).unwrap_or(0);
+                let policy=evaluate_domain(&cfg,&domain);
+                let matched=policy.get_str("decision")==Some("block");
+                total+=1;
+                // Query logs prove a query occurred, not the response; count policy matches separately.
+                if matched {blocked+=1;*blocked_domains.entry(domain.clone()).or_insert(0)+=1;}
+                *domains.entry(domain.clone()).or_insert(0)+=1;
+                *clients.entry(p[0].into()).or_insert(0)+=1;
+                recent.push(obj(vec![("timestamp_epoch",Value::Number(ts as f64)),("domain",Value::String(domain)),("client",Value::String(p[0].into())),("qtype",Value::String(p[2].into())),("event",Value::String(if matched {"policy_match"} else {"observed"}.into())),("resolver",Value::String("unbound".into()))]));
+            }
+        }
+    }
     recent.reverse();
     recent.truncate(80);
 
@@ -340,22 +420,81 @@ pub fn live_stats() -> Value {
 
     obj(vec![
         ("timestamp_epoch", Value::Number(now_epoch() as f64)),
+        ("counter_semantics", Value::String(if Path::new(UNBOUND_SHIELD_CONF).exists() {"observed queries and policy matches; not response-confirmed" } else {"dnsmasq response logs"}.into())),
         ("collector_status", Value::String(if collector_ok { "live".into() } else { "unavailable".into() })),
         ("total_queries", Value::Number(total as f64)),
         ("allowed_queries", Value::Number(total.saturating_sub(blocked) as f64)),
-        ("blocked_queries", Value::Number(blocked as f64)),
-        ("total_blocked", Value::Number(blocked as f64)),
+        ("policy_matches", Value::Number(blocked as f64)),
+        ("blocked_queries", Value::Number(if Path::new(UNBOUND_SHIELD_CONF).exists() {0.0} else {blocked as f64})),
+        ("total_blocked", Value::Number(if Path::new(UNBOUND_SHIELD_CONF).exists() {0.0} else {blocked as f64})),
         ("cached_queries", Value::Number(cached as f64)),
         ("cache_hits", Value::Number(cached as f64)),
         ("unique_clients", Value::Number(clients.len() as f64)),
         ("unique_domains", Value::Number(domains.len() as f64)),
-        ("block_percent", Value::Number(blk_pct)),
+        ("block_percent", Value::Number(if Path::new(UNBOUND_SHIELD_CONF).exists() {0.0} else {blk_pct})),
         ("cache_hit_percent", Value::Number(hit_pct)),
         ("top_domains", Value::Array(top(domains))),
         ("top_blocked", Value::Array(top(blocked_domains))),
         ("top_clients", Value::Array(top(clients))),
         ("recent_events", Value::Array(recent)),
     ])
+}
+
+/// AI can only introduce bounded temporary domain containment in explicitly
+/// authorized modes. Protected infrastructure and manual allowlists always win.
+pub fn autonomous_cycle(cfg: &Value, mode: crate::ai::AiMode, stats: &Value, previous: &Value, now: u64) -> Value {
+    use crate::ai::AiMode;
+    use crate::dns::DnsAction;
+    let enabled=cfg.get_bool("enabled").unwrap_or(true) && cfg.get_bool("ai_async_classification").unwrap_or(true);
+    let automatic=enabled && matches!(mode,AiMode::ExplicitAutonomous|AiMode::HighSecurity);
+    let protected=|d:&str| {
+        !d.contains('.') || ["local","lan","localhost","internal","home.arpa","in-addr.arpa","ip6.arpa","debian.org","github.com","githubusercontent.com","githubassets.com","aegis.local","aegis.lab","inmg.com.br"].iter().any(|r|domain_matches(d,r))
+        || evaluate_domain(cfg,d).get_str("category")==Some("allowlist")
+    };
+    let mut rules:BTreeMap<String,Value>=BTreeMap::new();
+    if automatic {
+        if let Some(old)=previous.get("rules").and_then(Value::as_array) {
+            for r in old.iter().take(128) {
+                if let Some(d)=r.get_str("domain").and_then(normalize_domain) {
+                    if !protected(&d) && r.get_u64("expires_at").unwrap_or(0)>now && r.get_u64("expires_at").unwrap_or(0)<=now+300 {rules.insert(d,r.clone());}
+                }
+            }
+        }
+    }
+    let mut findings=Vec::new();
+    let mut seen=BTreeSet::new();
+    let mut engine=crate::dns_intel::DnsIntelEngine::default();
+    let mut added=0;
+    if enabled && mode!=AiMode::Disabled {
+        if let Some(events)=stats.get("recent_events").and_then(Value::as_array) {
+            for ev in events.iter().take(80) {
+                let ts=ev.get_u64("timestamp_epoch").unwrap_or(0);
+                if ts>now || now.saturating_sub(ts)>60 {continue;}
+                let Some(d)=ev.get_str("domain").and_then(normalize_domain) else {continue;};
+                if protected(&d) || !seen.insert(d.clone()) || evaluate_domain(cfg,&d).get_str("decision")==Some("block") {continue;}
+                let a=engine.evaluate(&d,"dns-shield","",ev.get_str("qtype").unwrap_or("A"),0.0,300,false);
+                if matches!(a.action,DnsAction::Alert|DnsAction::Block) {
+                    let mut record=a.to_json(false).as_object().cloned().unwrap_or_default();
+                    let eligible=automatic && a.action==DnsAction::Block && a.confidence>=0.85 && a.evidence.len()>=2;
+                    if eligible && added<8 && rules.len()<128 && !rules.contains_key(&d) {
+                        record.insert("expires_at".into(),Value::Number((now+120) as f64));
+                        rules.insert(d,Value::Object(record.clone())); added+=1;
+                    }
+                    findings.push(Value::Object(record));
+                }
+            }
+        }
+    }
+    obj(vec![("mode",Value::String(mode.as_str().into())),("automatic",Value::Bool(automatic)),("timestamp",Value::Number(now as f64)),("engine",Value::String("local multi-signal DNS intelligence".into())),("external_ai",Value::Bool(false)),("rules",Value::Array(rules.into_values().collect())),("findings",Value::Array(findings)),("stats",stats.clone())])
+}
+
+pub fn with_ai_rules(cfg:&Value, state:&Value)->Value {
+    let mut m=cfg.as_object().cloned().unwrap_or_default();
+    let mut blocks=m.get("blocklist").and_then(Value::as_array).map(|a|a.to_vec()).unwrap_or_default();
+    if let Some(rules)=state.get("rules").and_then(Value::as_array) {
+        for r in rules { if let Some(d)=r.get_str("domain").and_then(normalize_domain) {blocks.push(Value::String(d));} }
+    }
+    m.insert("blocklist".into(),Value::Array(blocks)); Value::Object(m)
 }
 
 pub fn overview_json() -> Value {
@@ -375,8 +514,11 @@ pub fn overview_json() -> Value {
         ("categories_meta", Value::Array(cats)),
         ("upstream_profiles", Value::Array(upstream_profiles())),
         ("stats", live_stats()),
-        ("shield_file", Value::String(DNSMASQ_SHIELD_CONF.into())),
-        ("shield_file_exists", Value::Bool(Path::new(DNSMASQ_SHIELD_CONF).exists())),
+        ("shield_file", Value::String(if Path::new(UNBOUND_SHIELD_CONF).exists() { UNBOUND_SHIELD_CONF } else { DNSMASQ_SHIELD_CONF }.into())),
+        ("shield_file_exists", Value::Bool(Path::new(UNBOUND_SHIELD_CONF).exists() || Path::new(DNSMASQ_SHIELD_CONF).exists())),
+        ("resolver_active", Value::Bool(Command::new("systemctl").args(["is-active","--quiet",if Path::new(UNBOUND_SHIELD_CONF).exists() {"unbound"} else {"dnsmasq"}]).status().map(|s|s.success()).unwrap_or(false))),
+        ("ai_mode", Value::String(load_ai_mode().as_str().into())),
+        ("ai_observation", fs::read_to_string(AI_STATE_FILE).ok().and_then(|s|parse(&s).ok()).filter(|v|now_epoch().saturating_sub(v.get_u64("timestamp").unwrap_or(0))<90).unwrap_or(Value::Null)),
     ])
 }
 
@@ -384,6 +526,34 @@ pub fn overview_json() -> Value {
 mod tests {
     use super::*;
 
+    #[test]
+    fn autonomous_dns_enforces_mode_expiry_and_exceptions() {
+        use crate::ai::AiMode;
+        let cfg=default_config();
+        let now=1000;
+        let sample="x9z8q7w6r5t4y3p2k1j0m9n8b7v6c5x4z3q2w1r0t9y8p7k6j5m4n3b2v1.example.com";
+        let event=|d:&str|obj(vec![("domain",Value::String(d.into())),("timestamp_epoch",Value::Number(now as f64)),("qtype",Value::String("TXT".into()))]);
+        let stats=obj(vec![("recent_events",Value::Array(vec![event(sample),event(&format!("{sample}.github.com")),event("www.debian.org")]))]);
+        let advisory=autonomous_cycle(&cfg,AiMode::Advisory,&stats,&Value::Null,now);
+        assert!(advisory.get("rules").unwrap().as_array().unwrap().is_empty());
+        let auto=autonomous_cycle(&cfg,AiMode::ExplicitAutonomous,&stats,&Value::Null,now);
+        let rules=auto.get("rules").unwrap().as_array().unwrap();
+        assert_eq!(rules.len(),1,"{}",auto.to_json_string());
+        assert_eq!(rules[0].get_str("domain"),Some(sample));
+        assert!(render_unbound_shield_conf(&with_ai_rules(&cfg,&auto)).contains(sample));
+        let expired=autonomous_cycle(&cfg,AiMode::ExplicitAutonomous,&stats,&auto,now+121);
+        assert!(expired.get("rules").unwrap().as_array().unwrap().is_empty());
+        let off=autonomous_cycle(&cfg,AiMode::Disabled,&stats,&auto,now+1);
+        assert!(off.get("rules").unwrap().as_array().unwrap().is_empty());
+    }
+    #[test]
+    fn native_policy_contains_real_ad_domains_and_allowlist_overrides() {
+        let mut cfg=default_config();
+        if let Value::Object(ref mut m)=cfg {m.insert("allowlist".into(),Value::Array(vec![Value::String("safe.doubleclick.net".into())]));}
+        let rendered=render_unbound_shield_conf(&cfg);
+        assert!(rendered.contains("local-zone: \"doubleclick.net.\" always_nxdomain"));
+        assert!(rendered.contains("local-zone: \"safe.doubleclick.net.\" transparent"));
+    }
     #[test]
     fn allowlist_overrides_category_and_blocklist() {
         let mut cfg = default_config();

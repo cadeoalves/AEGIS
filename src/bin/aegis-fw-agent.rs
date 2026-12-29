@@ -27,6 +27,7 @@ struct AgentState {
     engine: FirewallEngine,
     audit: AuditLog,
     apply_enabled: bool,
+    dns_ai_state: Value,
 }
 
 fn parse_counters(raw_nft: &str) -> Value {
@@ -74,7 +75,7 @@ fn apply_service_file_transactional(
 
     let had_prev = target.exists();
     if had_prev {
-        let _ = fs::copy(target, backup_path);
+        fs::copy(target, backup_path).map_err(|e|format!("backup failed: {e}"))?;
     }
 
     let tmp_name = format!("{}.tmp.{}", target.file_name().and_then(|n| n.to_str()).unwrap_or("cfg"), std::process::id());
@@ -94,6 +95,13 @@ fn apply_service_file_transactional(
         Err(e) => return Err(format!("stage write failed: {e}")),
     }
 
+    if unit == "unbound" {
+        let checked=std::process::Command::new("unbound-checkconf").output();
+        if !checked.as_ref().map(|o|o.status.success()).unwrap_or(false) {
+            if had_prev {fs::copy(backup_path,target).map_err(|e|e.to_string())?;} else {fs::remove_file(target).map_err(|e|e.to_string())?;}
+            return Err(format!("unbound validation failed: {}",checked.map(|o|String::from_utf8_lossy(&o.stderr).into_owned()).unwrap_or_else(|e|e.to_string())));
+        }
+    }
     if should_run {
         let out = std::process::Command::new("systemctl").args(["restart", unit]).output();
         match out {
@@ -147,6 +155,28 @@ fn apply_service_file_transactional(
     }
 }
 
+fn apply_native_dns_policy(cfg:&Value)->Result<Value,String> {
+    let target=std::path::Path::new(aegis::dns_shield::UNBOUND_SHIELD_CONF);
+    let rendered=aegis::dns_shield::render_unbound_shield_conf(cfg);
+    if fs::read_to_string(target).ok().as_deref()==Some(rendered.as_str()) &&
+        std::process::Command::new("systemctl").args(["is-active","--quiet","unbound"]).status().map(|s|s.success()).unwrap_or(false) {
+        return Ok(obj(vec![("status",Value::String("unchanged_and_running".into()))]));
+    }
+    let backup=std::path::Path::new("/var/lib/aegis/backups");
+    apply_service_file_transactional(target,backup,&backup.join("aegis-unbound-shield.conf.prev"),rendered.as_bytes(),"unbound",true)
+}
+
+fn publish_dns_ai_state(v:&Value)->Result<(),String> {
+    // No follow of a pre-created temp symlink in the web-writable state directory.
+    let target=std::path::Path::new(aegis::dns_shield::AI_STATE_FILE);
+    let tmp=target.with_extension(format!("{}.{}.tmp",std::process::id(),aegis::auth::now_epoch()));
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut f=fs::OpenOptions::new().create_new(true).write(true).mode(0o640).open(&tmp).map_err(|e|e.to_string())?;
+    let result=(|| {f.write_all(v.to_json_string().as_bytes())?; f.sync_all()?; fs::rename(&tmp,target)})();
+    if result.is_err(){let _=fs::remove_file(&tmp);}
+    result.map_err(|e|e.to_string())
+}
+
 fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
@@ -186,7 +216,7 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
 
     let cid = req.get_str("correlation_id").unwrap_or("ipc");
     let resp = {
-        let Ok(st) = state.lock() else {
+        let Ok(mut st) = state.lock() else {
             return;
         };
         match op.as_str() {
@@ -544,7 +574,7 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
             "service_apply_dhcpv4" => {
                 let cfg = aegis::services::load_dhcpv4();
                 let rendered = aegis::services::render_dnsmasq_dhcp(&cfg);
-                let val = match aegis::services::validate_dhcpv4_input(&cfg) {
+                let val = match aegis::services::validate_dhcpv4_config(&cfg) {
                     Ok(()) => aegis::services::validate_dnsmasq_cfg(&rendered),
                     Err(e) => obj(vec![("valid", Value::Bool(false)), ("message", Value::String(e))]),
                 };
@@ -734,6 +764,15 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
             }
             "dns_shield_apply" => {
                 let cfg = aegis::dns_shield::load_config();
+                if aegis::dns_shield::native_unbound() {
+                    let mode=aegis::dns_shield::load_ai_mode();
+                    let next=aegis::dns_shield::autonomous_cycle(&cfg,mode,&Value::Null,&st.dns_ai_state,aegis::auth::now_epoch());
+                    let effective=aegis::dns_shield::with_ai_rules(&cfg,&next);
+                    match apply_native_dns_policy(&effective) {
+                        Ok(info)=>{st.dns_ai_state=next;st.audit.record(cid,"aegis-web","ipc","dns_shield_apply","unbound","ok","native resolver applied");make_ok(info)}
+                        Err(e)=>{st.audit.record(cid,"aegis-web","ipc","dns_shield_apply","unbound","rollback",&e);make_err(e)}
+                    }
+                } else {
                 let rendered = aegis::dns_shield::render_dnsmasq_shield_conf(&cfg);
                 let val = aegis::services::validate_dnsmasq_cfg(&rendered);
                 if !val.get_bool("valid").unwrap_or(false) {
@@ -757,6 +796,7 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
                             make_err(e)
                         }
                     }
+                }
                 }
             }
             "tunnel_guardian_apply" => {
@@ -2115,6 +2155,7 @@ fn main() -> std::io::Result<()> {
         engine: FirewallEngine::new(state_dir, table_name),
         audit: AuditLog::new(audit_path, 5000),
         apply_enabled,
+        dns_ai_state: Value::Null,
     }));
 
     // Automatic timed rollback watchdog inside the privileged agent.
@@ -2137,6 +2178,53 @@ fn main() -> std::io::Result<()> {
             }
         }
     });
+
+    // Local intelligence runs independently of the web UI and external providers.
+    // The global AI mode gates all temporary DNS containment.
+    if apply_enabled {
+        let dns=Arc::clone(&shared);
+        thread::spawn(move || {
+            loop {
+                thread::sleep(Duration::from_secs(30));
+                if !aegis::dns_shield::native_unbound() {continue;}
+                let stats=aegis::dns_shield::collect_live_stats();
+                if let Ok(mut st)=dns.lock() {
+                    let cfg=aegis::dns_shield::load_config();
+                    let mode=aegis::dns_shield::load_ai_mode();
+                    let next=aegis::dns_shield::autonomous_cycle(&cfg,mode,&stats,&st.dns_ai_state,aegis::auth::now_epoch());
+                    let effective=aegis::dns_shield::with_ai_rules(&cfg,&next);
+                    match apply_native_dns_policy(&effective) {
+                        Ok(info)=>{
+                            if info.get_str("status")!=Some("unchanged_and_running") {st.audit.record("dns-ai","aegis-intelligence","system","dns_policy_reconcile","unbound","ok","validated local DNS policy");}
+                            let old=st.dns_ai_state.get("rules").and_then(Value::as_array).unwrap_or(&[]);
+                            let new=next.get("rules").and_then(Value::as_array).unwrap_or(&[]);
+                            for r in new {
+                                let d=r.get_str("domain").unwrap_or("");
+                                if !old.iter().any(|o|o.get_str("domain")==Some(d)) {
+                                    st.audit.record("dns-ai","aegis-intelligence","system","dns_contain",d,"ok",&format!("temporary rule expires at {}; evidence: {}",r.get_u64("expires_at").unwrap_or(0),r.get("evidence").map(Value::to_json_string).unwrap_or_default()));
+                                }
+                            }
+                            for r in old {
+                                let d=r.get_str("domain").unwrap_or("");
+                                if !new.iter().any(|o|o.get_str("domain")==Some(d)) {
+                                    st.audit.record("dns-ai","aegis-intelligence","system","dns_release",d,"ok","expired or no longer authorized");
+                                }
+                            }
+                            st.dns_ai_state=next;
+                            if let Err(e)=publish_dns_ai_state(&st.dns_ai_state) {eprintln!("DNS AI state publication failed: {e}");}
+                        }
+                        Err(e)=>{
+                            st.audit.record("dns-ai","aegis-intelligence","system","dns_policy_reconcile","unbound","failed",&e);
+                            let mut report=next.as_object().cloned().unwrap_or_default();
+                            report.insert("error".into(),Value::String(e));
+                            report.insert("rules".into(),st.dns_ai_state.get("rules").cloned().unwrap_or(Value::Array(vec![])));
+                            let _=publish_dns_ai_state(&Value::Object(report));
+                        }
+                    }
+                }
+            }
+        });
+    }
 
     println!(
         "aegis-fw-agent listening on {} (mode {:o}, apply_enabled={})",

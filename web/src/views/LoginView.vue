@@ -6,7 +6,7 @@ import { themePref, applyTheme } from '../design/themes'
 
 const props = defineProps<{ needsSetup: boolean; version: string }>()
 const emit = defineEmits<{ (e: 'authenticated'): void }>()
-const username = ref('admin')
+const username = ref('')
 const password = ref('')
 const mfaChallenge = ref('')
 const mfaCode = ref('')
@@ -29,6 +29,7 @@ async function submit() {
     if (res?.mfa_required && res?.challenge_token) {
       mfaChallenge.value = res.challenge_token
       mfaCode.value = ''
+      password.value = ''
       return
     }
     applyAuthPayload(res)
@@ -93,7 +94,7 @@ async function submit() {
       <div v-if="!mfaChallenge">
         <div class="field mb-2">
           <label for="login-user">{{ t('auth.username') }}</label>
-          <input id="login-user" v-model="username" class="input" autocomplete="username" required />
+          <input id="login-user" v-model="username" class="input" autocomplete="off" autocapitalize="off" spellcheck="false" required />
         </div>
         <div class="field mb-2">
           <label for="login-pass">{{ t('auth.password') }}</label>
@@ -104,6 +105,7 @@ async function submit() {
         <label for="login-mfa">{{ t('session.mfa_code_lbl') }}</label>
         <input id="login-mfa" v-model="mfaCode" class="input mono" autocomplete="one-time-code" placeholder="123456 / XXXX-XXXX" required />
       </div>
+      <button v-if="mfaChallenge" class="btn btn-sec mb-2" type="button" style="width:100%" :disabled="busy" @click="mfaChallenge = ''; mfaCode = ''; username = ''; password = ''; err = ''">{{ t('common.cancel') }}</button>
       <button class="btn btn-primary" type="submit" style="width:100%;padding:8px" :disabled="busy">
         {{ busy ? t('auth.signing_in') : (needsSetup ? t('auth.create_admin') : t('auth.sign_in')) }}
       </button>

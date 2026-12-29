@@ -6,6 +6,10 @@ detection, guided/manual storage, WAN/LAN/Mgmt/DHCP configuration, Argon2id
 admin account provisioning, and --unattended [--dry-run] enterprise mode.
 """
 import argparse
+import hashlib
+import re
+import stat
+import time
 import ipaddress
 import json
 import os
@@ -13,6 +17,7 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import tempfile
 
 LOCALE_STRINGS = {
     "en-US": {"title": "AEGIS Firewall Installer", "welcome": "Welcome to the AEGIS Installation System (AGPL-3.0-only).", "confirm_wipe": "WARNING: All data on the selected target disk will be ERASED. Proceed?"},
@@ -25,7 +30,11 @@ LOCALE_STRINGS = {
 
 
 def run(cmd, check=True, capture=True):
-    return subprocess.run(cmd, check=check, text=True, capture_output=capture)
+    result = subprocess.run(cmd, check=False, text=True, capture_output=capture)
+    if check and result.returncode:
+        detail = (result.stderr or result.stdout or "").strip()[-4000:]
+        raise RuntimeError(f"{cmd[0]} ({' '.join(cmd[1:])}) failed (exit {result.returncode}): {detail or 'No diagnostic output'}")
+    return result
 
 
 FORCE_TEXT = False
@@ -78,6 +87,41 @@ def dlg_yesno(title, prompt):
     return input(f"{prompt} [y/N]: ").strip().lower() in ("y", "yes")
 
 
+def license_path():
+    for path in (pathlib.Path("/usr/share/aegis/installer/LICENSE"), pathlib.Path(__file__).resolve().parents[2] / "LICENSE"):
+        if path.is_file():
+            return path
+    raise RuntimeError("AGPL-3.0 license document missing; installation refused")
+
+
+def license_sha256():
+    return hashlib.sha256(license_path().read_bytes()).hexdigest()
+
+
+def accept_license_text(locale):
+    title = "GNU AGPL-3.0-only"
+    if has_dialog():
+        if subprocess.run(["dialog", "--title", title, "--textbox", str(license_path()), "24", "78"]).returncode != 0:
+            return False
+    else:
+        pager = shutil.which("less") or shutil.which("more")
+        if pager and sys.stdin.isatty():
+            subprocess.run([pager, str(license_path())], check=False)
+        else:
+            print(license_path().read_text())
+    prompts = {"en-US":"I have read and accept the GNU AGPL-3.0 license. Continue?", "pt-BR":"Li e aceito a licença GNU AGPL-3.0. Continuar?", "pt-PT":"Li e aceito a licença GNU AGPL-3.0. Continuar?", "es-ES":"He leído y acepto la licencia GNU AGPL-3.0. ¿Continuar?", "fr-FR":"J’ai lu et j’accepte la licence GNU AGPL-3.0. Continuer ?", "de-DE":"Ich habe die GNU AGPL-3.0 gelesen und akzeptiere sie. Fortfahren?"}
+    return dlg_yesno(title, prompts[locale])
+
+
+def disk_candidates():
+    raw = run(["lsblk", "-J", "-o", "PATH,SIZE,MODEL,TRAN,RM,RO,TYPE,MOUNTPOINTS"], check=False)
+    if raw.returncode:
+        raise RuntimeError("Cannot inspect block devices")
+    def busy(d):
+        return any(d.get("mountpoints") or []) or any(busy(c) for c in d.get("children", []))
+    return [{"path":d["path"],"size":d.get("size","?"),"model":(d.get("model") or "Disk").strip(),"tran":d.get("tran") or "virtual"} for d in json.loads(raw.stdout).get("blockdevices",[]) if d.get("type")=="disk" and not d.get("ro") and not d.get("rm") and not busy(d)]
+
+
 def detect_hardware():
     boot_mode = "UEFI" if pathlib.Path("/sys/firmware/efi").exists() else "BIOS"
     cpu = "unknown"
@@ -96,17 +140,7 @@ def detect_hardware():
                 break
     except OSError:
         pass
-    disks = []
-    out = run(["lsblk", "-J", "-d", "-o", "NAME,SIZE,MODEL,TRAN,RM,TYPE"], check=False).stdout
-    if out:
-        for d in json.loads(out).get("blockdevices", []):
-            if d.get("type") == "disk":
-                disks.append({
-                    "path": f"/dev/{d['name']}",
-                    "size": d.get("size", "?"),
-                    "model": (d.get("model") or "Virtual Disk").strip(),
-                    "tran": d.get("tran") or "virtio",
-                })
+    disks = disk_candidates()
     nics = []
     out_n = run(["ip", "-j", "link", "show"], check=False).stdout
     if out_n:
@@ -127,34 +161,87 @@ def detect_hardware():
 
 def validate_profile(cfg):
     errors = []
-    if not cfg.get("target_disk"):
-        errors.append("target_disk is required (automatic wiping of first disk is forbidden)")
-    if not cfg.get("lan_interface") or not cfg.get("lan_cidr"):
-        errors.append("lan_interface and lan_cidr are required")
-    else:
+    if cfg.get("license_accepted") is not True or cfg.get("license_sha256") != license_sha256():
+        errors.append("Explicit acceptance of the bundled AGPL-3.0 license and matching SHA-256 are required")
+    disk = cfg.get("target_disk", "")
+    if not re.fullmatch(r"/dev/[A-Za-z0-9._-]+", disk):
+        errors.append("Select a valid target disk")
+    if cfg.get("wipe_confirmed") != disk:
+        errors.append("Confirm erasure of the selected target disk")
+    if cfg.get("filesystem") not in ("ext4","xfs"):
+        errors.append("Select ext4 or XFS")
+    if cfg.get("locale") not in LOCALE_STRINGS:
+        errors.append("Select a supported language")
+    if not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", cfg.get("hostname","")):
+        errors.append("Invalid hostname (1–63 letters, digits or hyphens)")
+    tz=cfg.get("timezone","")
+    if not re.fullmatch(r"[A-Za-z0-9_+/-]+",tz) or ".." in tz or not pathlib.Path("/usr/share/zoneinfo",tz).is_file():
+        errors.append("Invalid timezone")
+    if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,15}",cfg.get("lan_interface","")):
+        errors.append("Select a LAN interface")
+    lan=None
+    try:
+        lan=ipaddress.IPv4Interface(cfg.get("lan_cidr",""))
+        if lan.ip in (lan.network.network_address,lan.network.broadcast_address):
+            raise ValueError()
+    except ValueError:
+        errors.append("Invalid LAN IPv4/CIDR")
+    wan=cfg.get("wan_interface","")
+    mode=cfg.get("wan_mode","none")
+    if wan and (not re.fullmatch(r"[a-zA-Z0-9_.-]{1,15}",wan) or wan==cfg.get("lan_interface") or mode not in ("dhcp","static")):
+        errors.append("Select a distinct WAN interface and valid mode")
+    if not wan and mode!="none":
+        errors.append("WAN mode requires an interface")
+    if wan and mode=="static":
         try:
-            lan_net = ipaddress.ip_interface(cfg["lan_cidr"]).network
+            w=ipaddress.IPv4Interface(cfg.get("wan_cidr",""))
+            g=ipaddress.IPv4Address(cfg.get("wan_gateway",""))
+            if (lan and w.network.overlaps(lan.network)) or g not in w.network or g in (w.ip,w.network.network_address,w.network.broadcast_address):
+                raise ValueError()
         except ValueError:
-            errors.append(f"invalid lan_cidr: {cfg['lan_cidr']}")
-            lan_net = None
-        if cfg.get("wan_interface") and cfg.get("wan_interface") == cfg.get("lan_interface"):
-            errors.append("wan_interface and lan_interface cannot be the same interface")
-        if cfg.get("wan_mode") == "static" and cfg.get("wan_cidr") and lan_net:
-            try:
-                wan_net = ipaddress.ip_interface(cfg["wan_cidr"]).network
-                if wan_net.overlaps(lan_net):
-                    errors.append("wan_cidr overlaps lan_cidr")
-            except ValueError:
-                errors.append(f"invalid wan_cidr: {cfg['wan_cidr']}")
-    pw = cfg.get("admin_password", "")
-    if len(pw) < 10:
-        errors.append("admin_password must be at least 10 characters")
-    if cfg.get("dhcp_enabled") and cfg.get("wan_interface") and cfg.get("dhcp_interface") == cfg.get("wan_interface"):
-        errors.append("DHCP server cannot be enabled on WAN interface")
+            errors.append("Invalid WAN address/gateway or overlapping LAN/WAN networks")
+    if cfg.get("dhcp_enabled"):
+        try:
+            a=ipaddress.IPv4Address(cfg.get("dhcp_start",""))
+            z=ipaddress.IPv4Address(cfg.get("dhcp_end",""))
+            if not lan or a not in lan.network or z not in lan.network or not (lan.network.network_address < a <= z < lan.network.broadcast_address) or a <= lan.ip <= z or cfg.get("dhcp_interface") != cfg.get("lan_interface"):
+                raise ValueError()
+        except ValueError:
+            errors.append("DHCP pool must be within LAN, exclude gateway, and use LAN only")
+    if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,32}",cfg.get("admin_username","")):
+        errors.append("Invalid administrator username")
+    for field in ("admin_password","root_password"):
+        pw=cfg.get(field) or (cfg.get("admin_password","") if field=="root_password" else "")
+        if len(pw)<10 or any(ord(c)<32 or ord(c)==127 for c in pw):
+            errors.append(field+" must be at least 10 characters without control characters")
+    if cfg.get("update_channel") not in ("stable","rc","beta"):
+        errors.append("Select a valid update channel")
     return errors
 
 
-def perform_install(cfg, dry_run=False):
+def dhcp_config(cfg):
+    """Render the LAN-only native configuration; use the same bytes preflight and install."""
+    if not cfg.get("dhcp_enabled"):
+        return "# DHCPv4 disabled during installation\nport=0\n"
+    lan = ipaddress.IPv4Interface(cfg["lan_cidr"])
+    wan = f"except-interface={cfg['wan_interface']}\n" if cfg.get("wan_interface") else ""
+    return (f"interface={cfg['lan_interface']}\n{wan}bind-interfaces\nport=0\ndhcp-authoritative\n"
+            f"dhcp-range={cfg['dhcp_start']},{cfg['dhcp_end']},{lan.network.netmask},12h\n"
+            f"dhcp-option=option:router,{lan.ip}\ndhcp-option=option:dns-server,{lan.ip}\n")
+
+
+def validate_dhcp_native(path, main_config=None, config_dir=None):
+    """Use the live ISO's identical dnsmasq executable and real kernel devices.
+    Do not execute dnsmasq in a freshly unpacked chroot lacking entropy devices.
+    --test is syntax-only: it does not bind or operate a DHCP service.
+    """
+    run(["dnsmasq", "--test", "-C", str(path)])
+    if main_config is not None and config_dir is not None:
+        run(["dnsmasq", "--test", "-C", str(main_config),
+             "--conf-dir=" + str(config_dir) + ",.dpkg-dist,.dpkg-old,.dpkg-new"])
+
+
+def perform_install(cfg, dry_run=False, progress=print):
     errs = validate_profile(cfg)
     if errs:
         raise ValueError("; ".join(errs))
@@ -164,10 +251,24 @@ def perform_install(cfg, dry_run=False):
         return
 
     disk = cfg["target_disk"]
-    if not pathlib.Path(disk).exists():
-        raise RuntimeError(f"target disk not found: {disk}")
+    hw=detect_hardware()
+    if disk not in {d["path"] for d in hw["disks"]} or not stat.S_ISBLK(os.stat(disk).st_mode):
+        raise RuntimeError("Selected disk is unavailable, mounted, removable or not a whole writable disk")
+    names={n["name"] for n in hw["nics"]}
+    if cfg["lan_interface"] not in names or (cfg.get("wan_interface") and cfg["wan_interface"] not in names):
+        raise RuntimeError("Network interface no longer present")
+    if not pathlib.Path("/run/live/medium/live/filesystem.squashfs").is_file():
+        raise RuntimeError("Installation source not available; refusing partitioning")
+    if subprocess.run(["mountpoint","-q","/mnt/aegis-target"]).returncode==0:
+        raise RuntimeError("Installation target mount already in use")
 
-    print(f"[1/6] Partitioning {disk} (GPT + ESP + Root)...")
+    # Validate exactly the generated DHCP config before touching the selected disk.
+    progress("Preflight: validating DHCP configuration and installation prerequisites...")
+    with tempfile.TemporaryDirectory(prefix="aegis-installer-preflight-") as temp:
+        config_path = pathlib.Path(temp) / "dhcp.conf"
+        config_path.write_text(dhcp_config(cfg))
+        validate_dhcp_native(config_path)
+    progress(f"[1/6] Partitioning {disk} (GPT + ESP + Root)...")
     run(["parted", "-s", disk, "mklabel", "gpt"])
     run(["parted", "-s", disk, "mkpart", "BIOS", "1MiB", "3MiB"])
     run(["parted", "-s", disk, "set", "1", "bios_grub", "on"])
@@ -175,6 +276,7 @@ def perform_install(cfg, dry_run=False):
     run(["parted", "-s", disk, "set", "2", "esp", "on"])
     run(["parted", "-s", disk, "mkpart", "root", cfg.get("filesystem", "ext4"), "259MiB", "100%"])
     run(["partprobe", disk], check=False)
+    run(["udevadm", "settle"], check=False)
 
     p_efi = f"{disk}2" if pathlib.Path(f"{disk}2").exists() else f"{disk}p2"
     p_root = f"{disk}3" if pathlib.Path(f"{disk}3").exists() else f"{disk}p3"
@@ -186,118 +288,166 @@ def perform_install(cfg, dry_run=False):
 
     tgt = pathlib.Path("/mnt/aegis-target")
     tgt.mkdir(parents=True, exist_ok=True)
-    run(["mount", p_root, str(tgt)])
-    (tgt / "boot/efi").mkdir(parents=True, exist_ok=True)
-    run(["mount", p_efi, str(tgt / "boot/efi")])
+    mounted = []
+    def mount_target(cmd, path):
+        run(cmd)
+        mounted.append(path)
+    try:
+        mount_target(["mount", p_root, str(tgt)], tgt)
+        (tgt / "boot/efi").mkdir(parents=True, exist_ok=True)
+        mount_target(["mount", p_efi, str(tgt / "boot/efi")], tgt / "boot/efi")
 
-    print("[2/6] Extracting AEGIS Debian 13 image...")
-    sq = pathlib.Path("/run/live/medium/live/filesystem.squashfs")
-    run(["unsquashfs", "-f", "-d", str(tgt), str(sq)])
+        progress("[2/6] Extracting AEGIS Debian 13 image...")
+        sq = pathlib.Path("/run/live/medium/live/filesystem.squashfs")
+        run(["unsquashfs", "-f", "-d", str(tgt), str(sq)])
 
-    print("[3/6] Applying network, hostname & localization...")
-    fs_type = cfg.get("filesystem", "ext4")
-    root_uuid = subprocess.check_output(["blkid", "-s", "UUID", "-o", "value", p_root], text=True).strip()
-    efi_uuid = subprocess.check_output(["blkid", "-s", "UUID", "-o", "value", p_efi], text=True).strip()
-    fstab_lines = [
-        f"UUID={root_uuid} / {fs_type} errors=remount-ro 0 1" if fs_type == "ext4" else f"UUID={root_uuid} / {fs_type} defaults 0 1",
-        f"UUID={efi_uuid} /boot/efi vfat umask=0077 0 1",
-    ]
-    (tgt / "etc/fstab").write_text("\n".join(fstab_lines) + "\n")
-    (tgt / "etc/hostname").write_text(cfg["hostname"] + "\n")
-    net_lines = [
-        "auto lo",
-        "iface lo inet loopback",
-        "",
-        f"auto {cfg['lan_interface']}",
-        f"iface {cfg['lan_interface']} inet static",
-        f"    address {cfg['lan_cidr']}",
-    ]
-    if cfg.get("wan_interface") and cfg.get("wan_mode", "dhcp") != "none":
-        net_lines.append("")
-        net_lines.append(f"allow-hotplug {cfg['wan_interface']}")
-        if cfg.get("wan_mode") == "static":
-            net_lines.extend([
-                f"iface {cfg['wan_interface']} inet static",
-                f"    address {cfg['wan_cidr']}",
-            ])
-            if cfg.get("wan_gateway"):
-                net_lines.append(f"    gateway {cfg['wan_gateway']}")
-        else:
-            net_lines.append(f"iface {cfg['wan_interface']} inet dhcp")
-    (tgt / "etc/network/interfaces").write_text("\n".join(net_lines) + "\n")
+        progress("[3/6] Applying network, hostname & localization...")
+        fs_type = cfg.get("filesystem", "ext4")
+        root_uuid = subprocess.check_output(["blkid", "-s", "UUID", "-o", "value", p_root], text=True).strip()
+        efi_uuid = subprocess.check_output(["blkid", "-s", "UUID", "-o", "value", p_efi], text=True).strip()
+        fstab_lines = [
+            f"UUID={root_uuid} / {fs_type} errors=remount-ro 0 1" if fs_type == "ext4" else f"UUID={root_uuid} / {fs_type} defaults 0 1",
+            f"UUID={efi_uuid} /boot/efi vfat umask=0077 0 1",
+        ]
+        (tgt / "etc/fstab").write_text("\n".join(fstab_lines) + "\n")
+        (tgt / "etc/hostname").write_text(cfg["hostname"] + "\n")
+        (tgt / "etc/localtime").unlink(missing_ok=True)
+        (tgt / "etc/localtime").symlink_to("/usr/share/zoneinfo/" + cfg["timezone"])
+        (tgt / "etc/timezone").write_text(cfg["timezone"]+"\n")
+        net_lines = [
+            "auto lo",
+            "iface lo inet loopback",
+            "",
+            f"auto {cfg['lan_interface']}",
+            f"iface {cfg['lan_interface']} inet static",
+            f"    address {cfg['lan_cidr']}",
+        ]
+        if cfg.get("wan_interface") and cfg.get("wan_mode", "dhcp") != "none":
+            net_lines.append("")
+            net_lines.append(f"allow-hotplug {cfg['wan_interface']}")
+            if cfg.get("wan_mode") == "static":
+                net_lines.extend([
+                    f"iface {cfg['wan_interface']} inet static",
+                    f"    address {cfg['wan_cidr']}",
+                ])
+                if cfg.get("wan_gateway"):
+                    net_lines.append(f"    gateway {cfg['wan_gateway']}")
+            else:
+                net_lines.append(f"iface {cfg['wan_interface']} inet dhcp")
+        (tgt / "etc/network/interfaces").write_text("\n".join(net_lines) + "\n")
 
-    print("[4/6] Provisioning Argon2id administrator account...")
-    salt = os.urandom(16).hex()
-    pw_hash = subprocess.check_output(
-        ["argon2", salt, "-id", "-t", "3", "-m", "16", "-p", "1", "-e"],
-        input=cfg["admin_password"].encode(),
-    ).decode().strip()
-    users_path = tgt / "var/lib/aegis/users.json"
-    users_path.parent.mkdir(parents=True, exist_ok=True)
-    users_path.write_text(json.dumps([{
-        "username": cfg["admin_username"],
-        "role": "Administrator",
-        "password_hash": pw_hash,
-        "salt_hex": salt,
-        "created_at": int(__import__("time").time()),
-        "disabled": False,
-        "mfa_enabled": False,
-        "mfa_secret": "",
-        "mfa_last_step": 0,
-        "mfa_recovery_hashes": [],
-    }], indent=2) + "\n")
-    os.chmod(users_path, 0o600)
-    root_pw = cfg.get("root_password") or cfg["admin_password"]
-    subprocess.run(["chroot", str(tgt), "chpasswd"], input=f"root:{root_pw}\n", text=True, check=True)
+        progress("[4/6] Provisioning Argon2id administrator account...")
+        salt = os.urandom(16).hex()
+        pw_hash = subprocess.check_output(
+            ["argon2", salt, "-id", "-t", "3", "-m", "16", "-p", "1", "-e"],
+            input=cfg["admin_password"].encode(),
+        ).decode().strip()
+        users_path = tgt / "var/lib/aegis/users.json"
+        users_path.parent.mkdir(parents=True, exist_ok=True)
+        users_path.write_text(json.dumps([{
+            "username": cfg["admin_username"],
+            "role": "Administrator",
+            "password_hash": pw_hash,
+            "salt_hex": salt,
+            "created_at": int(__import__("time").time()),
+            "disabled": False,
+            "mfa_enabled": False,
+            "mfa_secret": "",
+            "mfa_last_step": 0,
+            "mfa_recovery_hashes": [],
+        }], indent=2) + "\n")
+        os.chmod(users_path, 0o600)
+        root_pw = cfg.get("root_password") or cfg["admin_password"]
+        subprocess.run(["chroot", str(tgt), "chpasswd"], input=f"root:{root_pw}\n", text=True, check=True)
 
-    print("[5/6] Writing AEGIS reconciliation summary & DHCP/security defaults...")
-    summary = {
-        "installed_by": "aegis-installer",
-        "locale": cfg.get("locale", "en-US"),
-        "timezone": cfg.get("timezone", "UTC"),
-        "hostname": cfg["hostname"],
-        "lan_interface": cfg["lan_interface"],
-        "lan_cidr": cfg["lan_cidr"],
-        "wan_interface": cfg.get("wan_interface", ""),
-        "dhcp_enabled": bool(cfg.get("dhcp_enabled", True)),
-        "update_provider": "github",
-        "update_channel": cfg.get("update_channel", "beta"),
-    }
-    (tgt / "etc/aegis/installer-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-    # Ensure the installed OS enables firewall/web services and never launches the live installer
-    run(["chroot", str(tgt), "systemctl", "disable", "aegis-live-boot.service"], check=False)
-    run(["chroot", str(tgt), "systemctl", "enable", "networking.service", "aegis-fw-agent.service", "aegis-web.service", "aegis-pkg.service", "nginx.service", "unbound.service", "dnsmasq.service", "chrony.service"], check=False)
-    for unit_p in (tgt / "etc/systemd/system/aegis-live-boot.service", tgt / "etc/systemd/system/multi-user.target.wants/aegis-live-boot.service"):
-        if unit_p.exists():
-            unit_p.unlink()
-    (tgt / "var/lib/aegis/tls").mkdir(parents=True, exist_ok=True)
-    lan_ip_only = cfg["lan_cidr"].split("/")[0]
-    run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "365",
-         "-keyout", str(tgt / "var/lib/aegis/tls/server.key"),
-         "-out", str(tgt / "var/lib/aegis/tls/server.crt"),
-         "-subj", f"/CN={cfg['hostname']}/O=AEGIS Firewall",
-         "-addext", f"subjectAltName=IP:{lan_ip_only},DNS:{cfg['hostname']}"], check=False)
-    (tgt / "etc/nginx/sites-enabled/default").unlink(missing_ok=True)
-    (tgt / "etc/nginx/sites-enabled/aegis.conf").write_text(
-        "server {\n  listen 80;\n  return 301 https://$host$request_uri;\n}\n"
-        "server {\n  listen 443 ssl;\n  client_max_body_size 128m;\n  ssl_certificate /var/lib/aegis/tls/server.crt;\n"
-        "  ssl_certificate_key /var/lib/aegis/tls/server.key;\n"
-        "  location / { proxy_pass http://127.0.0.1:8080; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-Proto https; }\n}\n"
-    )
-    run(["chroot", str(tgt), "chown", "-R", "aegis:aegis", "/var/lib/aegis"])
+        progress("[5/6] Writing AEGIS reconciliation summary & DHCP/security defaults...")
+        summary = {
+            "installed_by": "aegis-installer",
+            "locale": cfg.get("locale", "en-US"),
+            "timezone": cfg.get("timezone", "UTC"),
+            "hostname": cfg["hostname"],
+            "lan_interface": cfg["lan_interface"],
+            "lan_cidr": cfg["lan_cidr"],
+            "wan_interface": cfg.get("wan_interface", ""),
+            "dhcp_enabled": bool(cfg.get("dhcp_enabled", False)),
+            "dhcp_start": cfg.get("dhcp_start", "") or "",
+            "dhcp_end": cfg.get("dhcp_end", "") or "",
+            "update_provider": "github",
+            "update_channel": cfg["update_channel"],
+            "wan_mode":cfg.get("wan_mode","none"), "wan_cidr":cfg.get("wan_cidr",""), "wan_gateway":cfg.get("wan_gateway",""),
+            "license": {"spdx":"AGPL-3.0-only","sha256":license_sha256(),"accepted_at":int(time.time()),"accepted":True},
+        }
+        (tgt / "etc/aegis/installer-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+        license_record=tgt / "etc/aegis/license-acceptance.json"
+        license_record.write_text(json.dumps(summary["license"],indent=2)+"\n")
+        os.chmod(license_record,0o644)
+        update=tgt / "etc/aegis/update.toml"
+        update.write_text(re.sub(r'(?m)^channel\s*=.*$',f'channel = "{cfg["update_channel"]}"',update.read_text()))
+        # Configure the actual LAN-only DHCP service, never on a WAN interface.
+        service_dir=tgt / "var/lib/aegis/services"; service_dir.mkdir(parents=True,exist_ok=True)
+        lan=ipaddress.IPv4Interface(cfg["lan_cidr"])
+        dhcp={"enabled":bool(cfg.get("dhcp_enabled",False)),"engine":"dnsmasq","interface":cfg["lan_interface"],"subnet":str(lan.network),"pool_start":cfg.get("dhcp_start","") or "","pool_end":cfg.get("dhcp_end","") or "","gateway":str(lan.ip),"dns_servers":str(lan.ip),"domain":"lan.local","lease_time":"12h","max_lease_time":"24h","reservations":[]}
+        (service_dir / "dhcpv4.json").write_text(json.dumps(dhcp,indent=2)+"\n")
+        dconf=tgt / "etc/dnsmasq.d/aegis-dhcpv4.conf";dconf.parent.mkdir(parents=True,exist_ok=True)
+        # DNS protection is independent of whether the user enables DHCP.
+        ub=tgt / "etc/unbound/unbound.conf.d/aegis-installer-lan.conf"
+        ub.parent.mkdir(parents=True,exist_ok=True)
+        ub.write_text(f"server:\n  interface: 127.0.0.1\n  interface: {lan.ip}\n  access-control: {lan.network} allow\n")
+        root_key=tgt / "var/lib/unbound/root.key"
+        if not root_key.is_file():
+            root_key.parent.mkdir(parents=True,exist_ok=True)
+            run(["chroot",str(tgt),"install","-o","unbound","-g","unbound","-m","0644","/usr/share/dns/root.key","/var/lib/unbound/root.key"])
+        shield=tgt / "etc/unbound/unbound.conf.d/aegis-dns-shield.conf"
+        with shield.open("w") as out:
+            subprocess.run(["chroot",str(tgt),"/usr/local/bin/aegis-dns-proxy","--render-unbound-shield"],stdout=out,check=True)
+        ai_dir=tgt / "var/lib/aegis/dns_shield"; ai_dir.mkdir(parents=True,exist_ok=True)
+        (ai_dir / "ai-mode.json").write_text(json.dumps({"mode":"explicit_autonomous"})+"\n")
+        os.chmod(ai_dir / "ai-mode.json",0o640)
+        run(["chroot",str(tgt),"chown","aegis:aegis","/var/lib/aegis/dns_shield/ai-mode.json"])
+        run(["chroot",str(tgt),"unbound-checkconf"])
+        dconf.write_text(dhcp_config(cfg))
+        validate_dhcp_native(dconf, tgt / "etc/dnsmasq.conf", dconf.parent)
+        # Persist an initial console banner even before the first network-online check.
+        (tgt / "etc/issue").write_text(f"AEGIS Firewall\nWeb Admin (configured LAN): https://{lan.ip}/\n\n")
+        # Ensure the installed OS enables firewall/web services and never launches the live installer
+        run(["chroot", str(tgt), "systemctl", "disable", "aegis-live-boot.service"], check=False)
+        run(["chroot", str(tgt), "systemctl", "enable", "networking.service", "aegis-fw-agent.service", "aegis-web.service", "aegis-pkg.service", "nginx.service", "unbound.service", "chrony.service", "aegis-console-banner.service"], check=True)
+        run(["chroot", str(tgt), "systemctl", "enable" if cfg.get("dhcp_enabled") else "disable", "dnsmasq.service"], check=True)
+        for unit_p in (tgt / "etc/systemd/system/aegis-live-boot.service", tgt / "etc/systemd/system/multi-user.target.wants/aegis-live-boot.service"):
+            if unit_p.exists():
+                unit_p.unlink()
+        (tgt / "var/lib/aegis/tls").mkdir(parents=True, exist_ok=True)
+        lan_ip_only = cfg["lan_cidr"].split("/")[0]
+        run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "365",
+             "-keyout", str(tgt / "var/lib/aegis/tls/server.key"),
+             "-out", str(tgt / "var/lib/aegis/tls/server.crt"),
+             "-subj", f"/CN={cfg['hostname']}/O=AEGIS Firewall",
+             "-addext", f"subjectAltName=IP:{lan_ip_only},DNS:{cfg['hostname']}"], check=True)
+        (tgt / "etc/nginx/sites-enabled/default").unlink(missing_ok=True)
+        (tgt / "etc/nginx/sites-enabled/aegis.conf").write_text(
+            "server {\n  listen 80;\n  return 301 https://$host$request_uri;\n}\n"
+            "server {\n  listen 443 ssl;\n  client_max_body_size 128m;\n  ssl_certificate /var/lib/aegis/tls/server.crt;\n"
+            "  ssl_certificate_key /var/lib/aegis/tls/server.key;\n"
+            "  location / { proxy_pass http://127.0.0.1:8080; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-Proto https; }\n}\n"
+        )
+        run(["chroot", str(tgt), "chown", "-R", "aegis:aegis", "/var/lib/aegis"])
+        run(["chroot", str(tgt), "nginx", "-t"])
 
-    print("[6/6] Installing GRUB (UEFI + BIOS)...")
-    for d in ("dev", "proc", "sys", "run"):
-        run(["mount", "--bind", f"/{d}", str(tgt / d)])
-    run(["chroot", str(tgt), "grub-install", "--target=i386-pc", disk], check=False)
-    run(["chroot", str(tgt), "grub-install", "--target=x86_64-efi", "--efi-directory=/boot/efi", "--bootloader-id=AEGIS", "--removable"], check=False)
-    run(["chroot", str(tgt), "grub-mkconfig", "-o", "/boot/grub/grub.cfg"])
-    for d in ("run", "sys", "proc", "dev"):
-        run(["umount", str(tgt / d)], check=False)
-    run(["umount", str(tgt / "boot/efi")], check=False)
-    run(["umount", str(tgt)], check=False)
+        progress("[6/6] Installing GRUB (UEFI + BIOS)...")
+        for d in ("dev", "proc", "sys", "run"):
+            mount_target(["mount", "--bind", f"/{d}", str(tgt / d)], tgt / d)
+        run(["chroot", str(tgt), "grub-install", "--target=i386-pc", disk], check=hw["boot_mode"]=="BIOS")
+        run(["chroot", str(tgt), "grub-install", "--target=x86_64-efi", "--efi-directory=/boot/efi", "--bootloader-id=AEGIS", "--removable"], check=hw["boot_mode"]=="UEFI")
+        run(["chroot", str(tgt), "grub-mkconfig", "-o", "/boot/grub/grub.cfg"])
+    finally:
+        failures = []
+        for path in reversed(mounted):
+            if run(["umount", str(path)], check=False).returncode:
+                failures.append(str(path))
+        if failures:
+            raise RuntimeError("Unable to unmount installation target: " + ", ".join(failures))
     lan_ip = cfg["lan_cidr"].split("/")[0]
-    print(f"\nAEGIS installation completed! Remove ISO and reboot. Web Admin: https://{lan_ip}/")
+    progress(f"\nAEGIS installation completed! Remove ISO and reboot. Web Admin: https://{lan_ip}/")
 
 
 def interactive_wizard(manual_mode=False):
@@ -309,6 +459,8 @@ def interactive_wizard(manual_mode=False):
     if not loc:
         sys.exit(0)
     ls = LOCALE_STRINGS[loc]
+    if not accept_license_text(loc):
+        print("License not accepted. No disk changes made."); sys.exit(1)
     if not hw["disks"]:
         print("No disks detected!"); sys.exit(1)
 
@@ -317,8 +469,9 @@ def interactive_wizard(manual_mode=False):
         disk = dlg_menu(ls["title"], f"Boot: {hw['boot_mode']} | CPU: {hw['cpu']} | RAM: {hw['mem_gb']} GiB\nSelect target disk:", disk_items)
         if not disk:
             sys.exit(0)
-        if manual_mode and shutil.which("cfdisk"):
-            subprocess.run(["cfdisk", disk])
+        # Guided installation always repartitions; manual editing before confirmation is forbidden.
+        if manual_mode:
+            print("Manual partition editing is available in rescue, not before installation confirmation.")
         fs_type = dlg_menu(ls["title"], "Select root filesystem:", [("ext4", "Linux ext4 (Recommended)"), ("xfs", "XFS")]) or "ext4"
         hostname = dlg_input(ls["title"], "Hostname:", "aegis-fw") or "aegis-fw"
         tz = dlg_input(ls["title"], "Timezone:", "UTC") or "UTC"
@@ -338,7 +491,9 @@ def interactive_wizard(manual_mode=False):
                 wan_cidr = dlg_input(ls["title"], "WAN IPv4 / CIDR:", "") or ""
                 wan_gw = dlg_input(ls["title"], "WAN Gateway:", "") or ""
 
-        dhcp_en = dlg_yesno(ls["title"], f"Enable DHCPv4 server on LAN ({lan_if})?")
+        dhcp_en = dlg_yesno(ls["title"], f"Enable DHCPv4 server on isolated LAN ({lan_if})?")
+        dhcp_start = dlg_input(ls["title"], "DHCP pool start:", "") if dhcp_en else ""
+        dhcp_end = dlg_input(ls["title"], "DHCP pool end:", "") if dhcp_en else ""
         admin_user = dlg_input(ls["title"], "Administrator username:", "admin") or "admin"
         while True:
             pw1 = dlg_input(ls["title"], "Administrator password (min 10 chars):", password=True) or ""
@@ -366,16 +521,18 @@ def interactive_wizard(manual_mode=False):
             "dhcp_enabled": dhcp_en, "dhcp_interface": lan_if,
             "admin_username": admin_user, "admin_password": pw1,
             "root_password": root_pw,
-            "update_channel": "beta",
+            "update_channel": dlg_menu(ls["title"], "Update channel:", [("stable","Stable"),("rc","Release candidate"),("beta","Beta")]) or "stable",
+            "license_accepted":True,"license_sha256":license_sha256(), "dhcp_start":dhcp_start, "dhcp_end":dhcp_end,
         }
         summary = (
             f"Target Disk: {disk} ({fs_type})\nBoot Mode: {hw['boot_mode']}\n"
             f"Hostname: {hostname} | Locale: {loc} | TZ: {tz}\n"
             f"LAN: {lan_if} ({lan_cidr}) | DHCP: {dhcp_en}\n"
             f"WAN: {cfg['wan_interface'] or 'none'} ({wan_mode})\n"
-            f"Admin: {admin_user} (password hidden) | Root Console: enabled\nUpdate Provider: GitHub (cadeoalves/AEGIS, beta)"
+            f"Admin: {admin_user} (password hidden) | Root Console: enabled\nUpdate Provider: GitHub (cadeoalves/AEGIS, {cfg['update_channel']})"
         )
         if dlg_yesno(ls["title"], f"{summary}\n\n{ls['confirm_wipe']}"):
+            cfg["wipe_confirmed"] = disk
             try:
                 perform_install(cfg, dry_run=False)
                 break
@@ -392,7 +549,7 @@ def interactive_wizard(manual_mode=False):
 def main():
     global FORCE_TEXT
     ap = argparse.ArgumentParser(description="AEGIS Professional Interactive Installer")
-    ap.add_argument("--manual", action="store_true", help="Open manual partitioning before guided setup")
+    ap.add_argument("--manual", action="store_true", help="Guided installation with storage selection (manual recovery available separately)")
     ap.add_argument("--text", action="store_true", help="Use plain text/serial interactive mode")
     ap.add_argument("--unattended", help="Path to unattended JSON provisioning profile")
     ap.add_argument("--dry-run", action="store_true", help="Validate unattended profile without writing disk")

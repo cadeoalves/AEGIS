@@ -9,7 +9,6 @@ import EChartBox from '../components/EChartBox.vue'
 
 const emit = defineEmits<{ (e: 'navigate', id: string): void }>()
 const snap = ref<any>(null)
-const lab = ref<any>(null)
 const loading = ref(false)
 const err = ref('')
 const autoRefresh = ref(true)
@@ -27,15 +26,13 @@ async function load() {
   loading.value = true
   err.value = ''
   try {
-    const [s, l, u, apt, avi] = await Promise.all([
+    const [s, u, apt, avi] = await Promise.all([
       apiPoll('/api/v1/asce/snapshot'),
-      apiPoll('/api/v1/lab/monitor').catch(() => null),
       apiPoll('/api/v1/updates/status').catch(() => null),
       apiPoll('/api/v1/system/apt/upgradable').catch(() => null),
       apiPoll('/api/v1/avi/findings?limit=1').catch(() => null),
     ])
     snap.value = s
-    lab.value = l
     updStatus.value = u
     aptSummary.value = apt
     aviSummary.value = avi
@@ -77,28 +74,6 @@ const ifaceChartOption = computed(() => {
   }
 })
 
-const labLatencySeries = computed(() => {
-  return (lab.value?.history || lab.value?.recent || []).filter((x: any) => typeof x.latency_ms === 'number' && x.latency_ms > 0).slice(-24)
-})
-
-const latencyChartOption = computed(() => {
-  const rows = labLatencySeries.value
-  return {
-    legend: { top: 0, right: 0 },
-    xAxis: { type: 'category', data: rows.map((r: any) => new Date((r.timestamp_epoch || 0) * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) },
-    yAxis: { type: 'value', name: 'ms' },
-    series: [
-      {
-        name: t('charts.latency'),
-        type: 'line',
-        smooth: false,
-        areaStyle: { opacity: 0.1 },
-        data: rows.map((r: any) => Number(r.latency_ms.toFixed(2))),
-      },
-    ],
-  }
-})
-
 const resourceChartOption = computed(() => ({
   tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
   xAxis: { type: 'value', max: 100, name: '%' },
@@ -130,7 +105,6 @@ onUnmounted(() => { if (timer !== null) clearInterval(timer) })
           <input type="checkbox" v-model="autoRefresh" /> {{ t('dashboard.auto_refresh') }}
         </label>
         <button class="btn btn-sec btn-sm" @click="emit('navigate', 'asce')">{{ t('vw_dash.asce_drift') }}</button>
-        <button class="btn btn-sec btn-sm" @click="emit('navigate', 'lab-monitor')">{{ t('vw_dash.lab_monitor') }}</button>
       </template>
     </PageHeader>
 
@@ -202,21 +176,12 @@ onUnmounted(() => { if (timer !== null) clearInterval(timer) })
       </div>
     </div>
 
-    <div class="grid g-2 mb-2">
-      <div class="card">
-        <div class="card-hdr">
-          <div class="card-title">{{ t('vw_dash.iface_traffic') }}</div>
-          <span class="pill muted">{{ t('vw_dash.echarts_live') }}</span>
-        </div>
-        <EChartBox :option="ifaceChartOption" :height="210" :has-data="(snap?.interfaces || []).length > 0" :empty-text="t('charts.no_series')" />
+    <div class="card mb-2">
+      <div class="card-hdr">
+        <div class="card-title">{{ t('vw_dash.iface_traffic') }}</div>
+        <span class="pill muted">{{ t('vw_dash.echarts_live') }}</span>
       </div>
-      <div class="card">
-        <div class="card-hdr">
-          <div class="card-title">{{ t('vw_dash.lab_latency') }}</div>
-          <span class="pill muted">{{ lab?.client_online ? t('vw_dash.online') : t('vw_dash.no_sync') }}</span>
-        </div>
-        <EChartBox :option="latencyChartOption" :height="210" :has-data="labLatencySeries.length > 0" :empty-text="t('charts.no_series')" />
-      </div>
+      <EChartBox :option="ifaceChartOption" :height="210" :has-data="(snap?.interfaces || []).length > 0" :empty-text="t('charts.no_series')" />
     </div>
 
     <!-- Full-width Interfaces table prevents column clipping at 1366x768 -->

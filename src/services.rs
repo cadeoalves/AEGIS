@@ -109,11 +109,11 @@ pub fn dependencies_json() -> Value {
             ("message", Value::String("Both nginx and haproxy are active — ensure Web Admin 10.120.1.104:443 does not collide.".into())),
         ]));
     }
-    if dhcp_cfg.get_str("interface") == Some("ens18") && dhcp_cfg.get_bool("enabled") == Some(true) {
+    if dhcp_cfg.get_bool("enabled") == Some(true) && validate_dhcpv4_config(&dhcp_cfg).is_err() {
         conflicts.push(obj(vec![
             ("severity", Value::String("critical".into())),
             ("code", Value::String("dhcp_on_wan".into())),
-            ("message", Value::String("DHCPv4 server must not be enabled on WAN interface ens18.".into())),
+            ("message", Value::String("DHCPv4 configuration does not match an allowed network assignment or valid scope.".into())),
         ]));
     }
     obj(vec![
@@ -123,25 +123,159 @@ pub fn dependencies_json() -> Value {
 }
 
 // ---------- DHCPv4 (dnsmasq / Kea adapter) ----------
+const INSTALLER_SUMMARY: &str = "/etc/aegis/installer-summary.json";
+const NETWORK_CONFIG: &str = "/var/lib/aegis/config.json";
+
+fn read_json(path: &str) -> Value {
+    fs::read_to_string(path).ok().and_then(|r| json::parse(&r).ok()).unwrap_or(Value::Null)
+}
+
+/// Explicit network assignments supersede installation roles. No Linux device name implies WAN.
+fn dhcp_interfaces_from(config: &Value, install: &Value) -> Vec<Value> {
+    let mut items = Vec::new();
+    if let Some(arr) = config.get("interface_configs").and_then(Value::as_array).filter(|a| !a.is_empty()) {
+        for v in arr {
+            if let Some(n) = v.get_str("name").filter(|n| crate::policy::validate_interface_name(n).is_ok()) {
+                items.push(obj(vec![
+                    ("name", Value::String(n.into())),
+                    ("role", Value::String(v.get_str("role").unwrap_or("OTHER").to_uppercase())),
+                    ("enabled", Value::Bool(v.get_bool("enabled").unwrap_or(true))),
+                    ("cidr", Value::String(v.get("ipv4_addresses").and_then(Value::as_array).and_then(|a| a.first()).and_then(Value::as_str).unwrap_or("").into())),
+                ]));
+            }
+        }
+        return items;
+    }
+    for (field, role, cidr) in [("lan_interface", "LAN", "lan_cidr"), ("wan_interface", "WAN", "wan_cidr")] {
+        if let Some(n) = install.get_str(field).filter(|n| !n.is_empty() && crate::policy::validate_interface_name(n).is_ok()) {
+            items.push(obj(vec![("name", Value::String(n.into())), ("role", Value::String(role.into())), ("enabled", Value::Bool(true)), ("cidr", Value::String(install.get_str(cidr).unwrap_or("").into()))]));
+        }
+    }
+    if items.is_empty() {
+        if let Some(zones) = config.get("zones").and_then(Value::as_array) {
+            for z in zones {
+                if let Some(names) = z.get("interfaces").and_then(Value::as_array) {
+                    for n in names.iter().filter_map(Value::as_str).filter(|n| crate::policy::validate_interface_name(n).is_ok()) {
+                        items.push(obj(vec![("name", Value::String(n.into())), ("role", Value::String(z.get_str("name").unwrap_or("OTHER").to_uppercase())), ("enabled", Value::Bool(true)), ("cidr", Value::String(String::new()))]));
+                    }
+                }
+            }
+        }
+    }
+    items
+}
+
+pub fn dhcp_interfaces() -> Vec<Value> {
+    dhcp_interfaces_from(&read_json(NETWORK_CONFIG), &read_json(INSTALLER_SUMMARY))
+}
+
+fn allowed_dhcp_interface(interfaces: &[Value], iface: &str) -> bool {
+    let mut matches = interfaces.iter().filter(|v| v.get_str("name") == Some(iface)).peekable();
+    matches.peek().is_some() && matches.all(|v| v.get_bool("enabled") == Some(true) && matches!(v.get_str("role"), Some("LAN" | "DMZ" | "MGMT")))
+}
+
+fn ipv4_network(cidr: &str) -> Option<(u32, u32, u32)> {
+    let (a, p) = cidr.split_once('/')?;
+    let ip = u32::from(a.parse::<Ipv4Addr>().ok()?);
+    let prefix = p.parse::<u32>().ok()?;
+    if prefix > 30 { return None; }
+    let mask = if prefix == 0 { 0 } else { u32::MAX << (32-prefix) };
+    Some((ip & mask, ip | !mask, ip))
+}
+
+fn dhcp_defaults(install: &Value, interfaces: &[Value]) -> Value {
+    let lan = interfaces.iter().find(|i| i.get_str("name") == install.get_str("lan_interface") && allowed_dhcp_interface(interfaces, i.get_str("name").unwrap_or("")))
+        .or_else(|| interfaces.iter().find(|i| i.get_str("role") == Some("LAN") && allowed_dhcp_interface(interfaces, i.get_str("name").unwrap_or(""))));
+    let interface = lan.and_then(|i| i.get_str("name")).unwrap_or("");
+    let cidr = lan.and_then(|i| i.get_str("cidr")).unwrap_or("");
+    let (subnet, gateway) = ipv4_network(cidr).map(|(n,_,ip)| (format!("{}/{}", Ipv4Addr::from(n), cidr.split_once('/').unwrap().1), Ipv4Addr::from(ip).to_string())).unwrap_or_default();
+    let same_lan = Some(interface) == install.get_str("lan_interface") && Some(cidr) == install.get_str("lan_cidr");
+    let range = |k: &str| if same_lan { install.get_str(k).unwrap_or("") } else { "" };
+    let mut cfg = obj(vec![
+        ("enabled", Value::Bool(same_lan && install.get_bool("dhcp_enabled") == Some(true))),
+        ("engine", Value::String("dnsmasq".into())), ("interface", Value::String(interface.into())),
+        ("subnet", Value::String(subnet)), ("pool_start", Value::String(range("dhcp_start").into())),
+        ("pool_end", Value::String(range("dhcp_end").into())), ("gateway", Value::String(gateway.clone())),
+        ("dns_servers", Value::String(gateway)), ("domain", Value::String("lan.local".into())),
+        ("lease_time", Value::String("12h".into())), ("max_lease_time", Value::String("24h".into())),
+        ("ntp_server", Value::String(String::new())), ("pxe_filename", Value::String(String::new())),
+        ("tftp_server", Value::String(String::new())), ("reservations", Value::Array(Vec::new())),
+        ("provenance", Value::String("network_assignment".into())),
+    ]);
+    if cfg.get_bool("enabled") == Some(true) && validate_dhcp_scope(&cfg, interfaces).is_err() {
+        if let Value::Object(ref mut m) = cfg {
+            m.insert("enabled".into(), Value::Bool(false));
+            m.insert("configuration_required".into(), Value::Bool(true));
+        }
+    }
+    cfg
+}
+
+/// Migrate only the exact old generated default; never overwrite a configured scope.
+fn is_legacy_dhcp_default(v: &Value) -> bool {
+    v.get_bool("enabled") == Some(false) && v.get_str("interface") == Some("ens19")
+        && v.get_str("subnet") == Some("10.120.1.0/24")
+        && v.get_str("pool_start") == Some("10.120.1.150") && v.get_str("pool_end") == Some("10.120.1.220")
+        && v.get_str("gateway") == Some("10.120.1.1") && v.get_str("dns_servers") == Some("10.120.1.104")
+        && v.get("reservations").and_then(Value::as_array).map(|a| a.is_empty()).unwrap_or(true)
+}
+
 pub fn load_dhcpv4() -> Value {
+    let install = read_json(INSTALLER_SUMMARY);
+    let interfaces = dhcp_interfaces();
     let p = Path::new(SERVICES_DIR).join("dhcpv4.json");
-    fs::read_to_string(&p).ok().and_then(|r| json::parse(&r).ok()).unwrap_or_else(|| obj(vec![
-        ("enabled", Value::Bool(false)),
-        ("engine", Value::String("dnsmasq".into())),
-        ("interface", Value::String("ens19".into())),
-        ("subnet", Value::String("10.120.1.0/24".into())),
-        ("pool_start", Value::String("10.120.1.150".into())),
-        ("pool_end", Value::String("10.120.1.220".into())),
-        ("gateway", Value::String("10.120.1.1".into())),
-        ("dns_servers", Value::String("10.120.1.104".into())),
-        ("domain", Value::String("lan.local".into())),
-        ("lease_time", Value::String("12h".into())),
-        ("max_lease_time", Value::String("24h".into())),
-        ("ntp_server", Value::String("".into())),
-        ("pxe_filename", Value::String("".into())),
-        ("tftp_server", Value::String("".into())),
-        ("reservations", Value::Array(Vec::new())),
-    ]))
+    if let Ok(raw) = fs::read_to_string(&p) {
+        if let Ok(v) = json::parse(&raw) {
+            if !is_legacy_dhcp_default(&v) || install.get_str("lan_interface").is_none() { return v; }
+        }
+    }
+    let mut defaults = dhcp_defaults(&install, &interfaces);
+    // Older installers may have written the native service file but omitted its pool from the summary.
+    // Recover only the configured LAN's observed scope; never manufacture one or start a service here.
+    if defaults.get_bool("configuration_required") == Some(true) {
+        let observed = crate::asce::collect_dhcp_runtime();
+        if observed.get_str("interface") == defaults.get_str("interface") {
+            if let Some(mut map) = defaults.as_object().cloned() {
+                for key in ["pool_start", "pool_end", "gateway", "dns_servers", "domain", "lease_time"] {
+                    if let Some(value) = observed.get_str(key).filter(|s| !s.is_empty()) {
+                        map.insert(key.into(), Value::String(value.into()));
+                    }
+                }
+                map.insert("enabled".into(), Value::Bool(true));
+                map.remove("configuration_required");
+                map.insert("provenance".into(), Value::String("installer_native_service".into()));
+                let recovered = Value::Object(map);
+                if validate_dhcpv4_input(&recovered).is_ok() && validate_dhcp_scope(&recovered,&interfaces).is_ok() { defaults = recovered; }
+            }
+        }
+    }
+    defaults
+}
+
+fn validate_dhcp_scope(v: &Value, interfaces: &[Value]) -> Result<(), String> {
+    let iface = v.get_str("interface").unwrap_or("");
+    if v.get_bool("enabled") != Some(true) { return Ok(()); }
+    if !allowed_dhcp_interface(interfaces, iface) {
+        return Err("DHCPv4 requires an enabled LAN, DMZ or management interface; WAN and unassigned interfaces are prohibited".into());
+    }
+    let (net, broadcast, _) = ipv4_network(v.get_str("subnet").unwrap_or("")).ok_or("Invalid DHCP subnet CIDR")?;
+    let parse = |k: &str| v.get_str(k).unwrap_or("").parse::<Ipv4Addr>().map(u32::from).map_err(|_| format!("Invalid {k} IPv4"));
+    let (start, end, gw) = (parse("pool_start")?, parse("pool_end")?, parse("gateway")?);
+    if !(net < start && start <= end && end < broadcast && net < gw && gw < broadcast && !(start <= gw && gw <= end)) {
+        return Err("DHCP range and gateway must belong to the subnet; range must exclude network, broadcast and gateway".into());
+    }
+    if let Some(cidr) = interfaces.iter().find(|i| i.get_str("name") == Some(iface)).and_then(|i| i.get_str("cidr")).filter(|s| !s.is_empty()) {
+        let (assigned_net, assigned_broadcast, assigned_ip) = ipv4_network(cidr).ok_or("Invalid assigned LAN IPv4")?;
+        if (net, broadcast) != (assigned_net, assigned_broadcast) || (start <= assigned_ip && assigned_ip <= end) {
+            return Err("DHCP subnet must match the assigned interface; pool must exclude its IP".into());
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_dhcpv4_config(v: &Value) -> Result<(), String> {
+    validate_dhcpv4_input(v)?;
+    validate_dhcp_scope(v, &dhcp_interfaces())
 }
 
 pub fn validate_dhcpv4_input(v: &Value) -> Result<(), String> {
@@ -178,19 +312,18 @@ pub fn validate_dhcpv4_input(v: &Value) -> Result<(), String> {
 }
 
 pub fn save_dhcpv4(v: &Value) -> Result<Value, String> {
-    validate_dhcpv4_input(v)?;
+    validate_dhcpv4_config(v)?;
     let iface = v.get_str("interface").unwrap_or("").trim();
     if iface.is_empty() || !iface.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')) {
         return Err("Invalid interface name".into());
     }
     let enabled = v.get_bool("enabled").unwrap_or(false);
-    if enabled && (iface == "ens18" || iface.starts_with("wan")) {
-        return Err("Refusing to enable DHCPv4 server on WAN interface".into());
-    }
-    let start: Ipv4Addr = v.get_str("pool_start").unwrap_or("").trim().parse().map_err(|_| "Invalid pool_start IPv4")?;
-    let end: Ipv4Addr = v.get_str("pool_end").unwrap_or("").trim().parse().map_err(|_| "Invalid pool_end IPv4")?;
-    if u32::from(start) > u32::from(end) {
-        return Err("pool_start must be <= pool_end".into());
+    let start = v.get_str("pool_start").unwrap_or("").trim();
+    let end = v.get_str("pool_end").unwrap_or("").trim();
+    if !start.is_empty() || !end.is_empty() {
+        let a = start.parse::<Ipv4Addr>().map_err(|_| "Invalid pool_start IPv4")?;
+        let z = end.parse::<Ipv4Addr>().map_err(|_| "Invalid pool_end IPv4")?;
+        if u32::from(a) > u32::from(z) { return Err("pool_start must be <= pool_end".into()); }
     }
     let mut seen_macs = BTreeSet::new();
     let mut clean_res = Vec::new();
@@ -213,7 +346,7 @@ pub fn save_dhcpv4(v: &Value) -> Result<Value, String> {
             ]));
         }
     }
-    let saved = obj(vec![
+    let mut saved = obj(vec![
         ("enabled", Value::Bool(enabled)),
         ("engine", Value::String(v.get_str("engine").unwrap_or("dnsmasq").into())),
         ("interface", Value::String(iface.into())),
@@ -230,34 +363,43 @@ pub fn save_dhcpv4(v: &Value) -> Result<Value, String> {
         ("tftp_server", Value::String(v.get_str("tftp_server").unwrap_or("").trim().into())),
         ("reservations", Value::Array(clean_res)),
     ]);
+    if let Value::Object(ref mut map) = saved {
+        for k in ["dns_enabled", "unbound_forwarding", "mtu"] {
+            if let Some(value) = v.get(k) { map.insert(k.into(), value.clone()); }
+        }
+    }
     atomic_write_file(&Path::new(SERVICES_DIR).join("dhcpv4.json"), saved.to_json_string().as_bytes(), Some(0o640))
         .map_err(|e| e.to_string())?;
     Ok(saved)
 }
 
 pub fn render_dnsmasq_dhcp(cfg: &Value) -> String {
-    let iface = cfg.get_str("interface").unwrap_or("ens19");
-    let s = cfg.get_str("pool_start").filter(|v| !v.trim().is_empty()).unwrap_or("10.200.10.100");
-    let e = cfg.get_str("pool_end").filter(|v| !v.trim().is_empty()).unwrap_or("10.200.10.200");
+    let iface = cfg.get_str("interface").unwrap_or("");
+    let s = cfg.get_str("pool_start").unwrap_or("");
+    let e = cfg.get_str("pool_end").unwrap_or("");
     let lt = cfg.get_str("lease_time").filter(|v| !v.trim().is_empty()).unwrap_or("12h");
     let gw = cfg.get_str("gateway").unwrap_or("");
     let dns = cfg.get_str("dns_servers").unwrap_or("");
     let dom = cfg.get_str("domain").unwrap_or("lan.local");
     let ntp = cfg.get_str("ntp_server").unwrap_or("");
     let mtu = cfg.get_u64("mtu").unwrap_or(0);
-    let dns_enabled = cfg.get_bool("dns_enabled").unwrap_or(iface == "ens20");
+    let dns_enabled = cfg.get_bool("dns_enabled").unwrap_or(false);
+    let range = ipv4_network(cfg.get_str("subnet").unwrap_or("")).map(|(n,b,_)| format!("{s},{e},{},{lt}", Ipv4Addr::from(!(n^b)))).unwrap_or_else(|| format!("{s},{e},{lt}"));
     let mut out = format!(
         "# Generated by AEGIS Service Manager\n\
          interface={iface}\n\
-         except-interface=ens18\n\
          bind-interfaces\n\
          dhcp-authoritative\n\
          domain={dom}\n\
-         dhcp-range={s},{e},{lt}\n\
+         dhcp-range={range}\n\
          dhcp-leasefile=/var/lib/misc/dnsmasq.leases\n"
     );
+    if cfg.get_bool("enabled") != Some(true) || iface.is_empty() || s.is_empty() || e.is_empty() { return "# DHCPv4 disabled or unconfigured\nport=0\n".into(); }
+    for i in dhcp_interfaces().iter().filter(|i| matches!(i.get_str("role"), Some("WAN" | "WAN2"))) {
+        if let Some(n) = i.get_str("name").filter(|n| *n != iface) { out.push_str(&format!("except-interface={n}\n")); }
+    }
     if dns_enabled {
-        let listen_ip = if !gw.is_empty() { gw } else { "10.200.10.1" };
+        let listen_ip = gw;
         let use_unbound = cfg.get_bool("unbound_forwarding").unwrap_or(false);
         if use_unbound {
             out.push_str(&format!("listen-address={listen_ip}\nexpand-hosts\nlocal=/{dom}/\nserver=127.0.0.1#5335\nno-resolv\n"));
@@ -616,6 +758,44 @@ pub fn send_wol(mac_str: &str, broadcast_ip: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installer_lan_ens18_and_exact_scope_are_preserved() {
+        let install = json::parse(r#"{"lan_interface":"ens18","lan_cidr":"192.168.42.1/24","wan_interface":"ens19","dhcp_enabled":true,"dhcp_start":"192.168.42.80","dhcp_end":"192.168.42.180"}"#).unwrap();
+        let interfaces = dhcp_interfaces_from(&Value::Null, &install);
+        let cfg = dhcp_defaults(&install, &interfaces);
+        assert_eq!(cfg.get_bool("enabled"), Some(true));
+        assert_eq!(cfg.get_str("interface"), Some("ens18"));
+        assert_eq!(cfg.get_str("subnet"), Some("192.168.42.0/24"));
+        assert_eq!(cfg.get_str("gateway"), Some("192.168.42.1"));
+        assert_eq!(cfg.get_str("pool_start"), Some("192.168.42.80"));
+        assert_eq!(cfg.get_str("pool_end"), Some("192.168.42.180"));
+        assert!(validate_dhcp_scope(&cfg,&interfaces).is_ok());
+        let txt = render_dnsmasq_dhcp(&cfg);
+        assert!(txt.contains("interface=ens18\n"));
+        assert!(!txt.contains("except-interface=ens18"));
+        assert!(txt.contains("dhcp-range=192.168.42.80,192.168.42.180,255.255.255.0,12h"));
+        let mut bad = cfg.as_object().unwrap().clone();
+        bad.insert("interface".into(), Value::String("ens19".into()));
+        assert!(validate_dhcp_scope(&Value::Object(bad),&interfaces).is_err());
+        let cfg2 = json::parse(r#"{"interface_configs":[{"name":"enp4s0","role":"LAN","ipv4_addresses":["172.20.4.1/23"]},{"name":"ens18","role":"WAN"}]}"#).unwrap();
+        let roles = dhcp_interfaces_from(&cfg2,&install);
+        assert!(!allowed_dhcp_interface(&roles,"ens18"));
+        assert!(allowed_dhcp_interface(&roles,"enp4s0"));
+        let c = dhcp_defaults(&install,&roles);
+        assert_eq!(c.get_str("interface"),Some("enp4s0"));
+        assert_eq!(c.get_str("subnet"),Some("172.20.4.0/23"));
+        assert_eq!(c.get_bool("enabled"),Some(false));
+    }
+    #[test]
+    fn missing_legacy_pool_does_not_invent_addresses() {
+        let install = json::parse(r#"{"lan_interface":"ens18","lan_cidr":"192.168.42.1/24","wan_interface":"ens19","dhcp_enabled":true}"#).unwrap();
+        let cfg = dhcp_defaults(&install,&dhcp_interfaces_from(&Value::Null,&install));
+        assert_eq!(cfg.get_bool("enabled"),Some(false));
+        assert_eq!(cfg.get_bool("configuration_required"),Some(true));
+        assert_eq!(cfg.get_str("pool_start"),Some(""));
+        assert!(!render_dnsmasq_dhcp(&cfg).contains("dhcp-range"));
+    }
 
     #[test]
     fn validates_dhcp_wan_guard_and_renders_configs() {

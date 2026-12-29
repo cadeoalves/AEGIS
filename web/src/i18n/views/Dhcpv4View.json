@@ -30,7 +30,7 @@
     "vw_dhcpv4.tab_ha": "High Availability",
     "vw_dhcpv4.tab_diag": "Validation & Preview",
     "vw_dhcpv4.enable_server": "Enable DHCPv4 Server",
-    "vw_dhcpv4.enable_server_hint": "Automatically blocked on WAN interface (ens18)",
+    "vw_dhcpv4.enable_server_hint": "Automatically blocked on WAN interface",
     "vw_dhcpv4.field_interface": "Interface",
     "vw_dhcpv4.field_subnet": "CIDR Subnet",
     "vw_dhcpv4.field_gateway": "Default Gateway",
@@ -54,7 +54,9 @@
     "vw_dhcpv4.ha_title": "DHCP High Availability (Kea HA):",
     "vw_dhcpv4.ha_part1": "the package",
     "vw_dhcpv4.ha_part2": "is optional and not installed in this base image. Active lease synchronization requires Kea HA and a dedicated VLAN between VMs 104 and 108.",
-    "vw_dhcpv4.preview_title": "Generated Preview (/etc/dnsmasq.d/aegis-dhcp.conf)"
+    "vw_dhcpv4.preview_title": "Generated Preview (/etc/dnsmasq.d/aegis-dhcp.conf)",
+    "vw_dhcpv4.scope_required": "The installer did not preserve the DHCP range. Enter the original range before enabling the service.",
+    "vw_dhcpv4.pending_runtime": "DHCP is configured as enabled, but the Debian service has not been observed running."
   },
   "pt-BR": {
     "vw_dhcpv4.title": "Servidor DHCPv4",
@@ -87,7 +89,7 @@
     "vw_dhcpv4.tab_ha": "Alta Disponibilidade",
     "vw_dhcpv4.tab_diag": "Validação & Preview",
     "vw_dhcpv4.enable_server": "Habilitar Servidor DHCPv4",
-    "vw_dhcpv4.enable_server_hint": "Bloqueado automaticamente na interface WAN (ens18)",
+    "vw_dhcpv4.enable_server_hint": "Bloqueado automaticamente na interface WAN",
     "vw_dhcpv4.field_interface": "Interface",
     "vw_dhcpv4.field_subnet": "Sub-rede CIDR",
     "vw_dhcpv4.field_gateway": "Gateway Padrão",
@@ -111,7 +113,9 @@
     "vw_dhcpv4.ha_title": "Alta Disponibilidade DHCP (Kea HA):",
     "vw_dhcpv4.ha_part1": "o pacote",
     "vw_dhcpv4.ha_part2": "é opcional e não está instalado nesta imagem base. A sincronização ativa de leases requer Kea HA e VLAN dedicada entre VMs 104 e 108.",
-    "vw_dhcpv4.preview_title": "Preview Gerado (/etc/dnsmasq.d/aegis-dhcp.conf)"
+    "vw_dhcpv4.preview_title": "Preview Gerado (/etc/dnsmasq.d/aegis-dhcp.conf)",
+    "vw_dhcpv4.scope_required": "O instalador não preservou a faixa DHCP. Informe a faixa original antes de ativar o serviço.",
+    "vw_dhcpv4.pending_runtime": "O DHCP está configurado como ativo, mas o serviço Debian ainda não foi observado em execução."
   },
   "pt-PT": {
     "vw_dhcpv4.title": "Servidor DHCPv4",
@@ -144,7 +148,7 @@
     "vw_dhcpv4.tab_ha": "Alta Disponibilidade",
     "vw_dhcpv4.tab_diag": "Validação e Pré-visualização",
     "vw_dhcpv4.enable_server": "Ativar Servidor DHCPv4",
-    "vw_dhcpv4.enable_server_hint": "Bloqueado automaticamente na interface WAN (ens18)",
+    "vw_dhcpv4.enable_server_hint": "Bloqueado automaticamente na interface WAN",
     "vw_dhcpv4.field_interface": "Interface",
     "vw_dhcpv4.field_subnet": "Sub-rede CIDR",
     "vw_dhcpv4.field_gateway": "Gateway Predefinido",
@@ -168,7 +172,9 @@
     "vw_dhcpv4.ha_title": "Alta Disponibilidade DHCP (Kea HA):",
     "vw_dhcpv4.ha_part1": "o pacote",
     "vw_dhcpv4.ha_part2": "é opcional e não está instalado nesta imagem base. A sincronização ativa de leases requer Kea HA e VLAN dedicada entre VMs 104 e 108.",
-    "vw_dhcpv4.preview_title": "Pré-visualização Gerada (/etc/dnsmasq.d/aegis-dhcp.conf)"
+    "vw_dhcpv4.preview_title": "Pré-visualização Gerada (/etc/dnsmasq.d/aegis-dhcp.conf)",
+    "vw_dhcpv4.scope_required": "O instalador não preservou o intervalo DHCP. Indique o intervalo original antes de ativar o serviço.",
+    "vw_dhcpv4.pending_runtime": "O DHCP está configurado como ativo, mas o serviço Debian ainda não foi observado em execução."
   },
   "es-ES": {
     "vw_dhcpv4.title": "Servidor DHCPv4",
@@ -201,7 +207,7 @@
     "vw_dhcpv4.tab_ha": "Alta Disponibilidad",
     "vw_dhcpv4.tab_diag": "Validación y Vista Previa",
     "vw_dhcpv4.enable_server": "Habilitar Servidor DHCPv4",
-    "vw_dhcpv4.enable_server_hint": "Bloqueado automáticamente en la interfaz WAN (ens18)",
+    "vw_dhcpv4.enable_server_hint": "Bloqueado automáticamente en la interfaz WAN",
     "vw_dhcpv4.field_interface": "Interfaz",
     "vw_dhcpv4.field_subnet": "Subred CIDR",
     "vw_dhcpv4.field_gateway": "Puerta de Enlace Predeterminada",
@@ -225,7 +231,9 @@
     "vw_dhcpv4.ha_title": "Alta Disponibilidad DHCP (Kea HA):",
     "vw_dhcpv4.ha_part1": "el paquete",
     "vw_dhcpv4.ha_part2": "es opcional y no está instalado en esta imagen base. La sincronización activa de leases requiere Kea HA y una VLAN dedicada entre las VMs 104 y 108.",
-    "vw_dhcpv4.preview_title": "Vista Previa Generada (/etc/dnsmasq.d/aegis-dhcp.conf)"
+    "vw_dhcpv4.preview_title": "Vista Previa Generada (/etc/dnsmasq.d/aegis-dhcp.conf)",
+    "vw_dhcpv4.scope_required": "El instalador no conservó el rango DHCP. Introduzca el rango original antes de activar el servicio.",
+    "vw_dhcpv4.pending_runtime": "DHCP está configurado como activo, pero no se ha observado el servicio Debian en ejecución."
   },
   "de-DE": {
     "vw_dhcpv4.title": "DHCPv4-Server",
@@ -258,7 +266,7 @@
     "vw_dhcpv4.tab_ha": "Hochverfügbarkeit",
     "vw_dhcpv4.tab_diag": "Validierung & Vorschau",
     "vw_dhcpv4.enable_server": "DHCPv4-Server aktivieren",
-    "vw_dhcpv4.enable_server_hint": "Auf der WAN-Schnittstelle (ens18) automatisch blockiert",
+    "vw_dhcpv4.enable_server_hint": "Auf der WAN-Schnittstelle automatisch blockiert",
     "vw_dhcpv4.field_interface": "Schnittstelle",
     "vw_dhcpv4.field_subnet": "CIDR-Subnetz",
     "vw_dhcpv4.field_gateway": "Standard-Gateway",
@@ -282,7 +290,9 @@
     "vw_dhcpv4.ha_title": "DHCP-Hochverfügbarkeit (Kea HA):",
     "vw_dhcpv4.ha_part1": "Das Paket",
     "vw_dhcpv4.ha_part2": "ist optional und in diesem Basis-Image nicht installiert. Aktive Lease-Synchronisation erfordert Kea HA und ein dediziertes VLAN zwischen VM 104 und 108.",
-    "vw_dhcpv4.preview_title": "Generierte Vorschau (/etc/dnsmasq.d/aegis-dhcp.conf)"
+    "vw_dhcpv4.preview_title": "Generierte Vorschau (/etc/dnsmasq.d/aegis-dhcp.conf)",
+    "vw_dhcpv4.scope_required": "Der Installer hat den DHCP-Bereich nicht gespeichert. Geben Sie den ursprünglichen Bereich vor der Aktivierung ein.",
+    "vw_dhcpv4.pending_runtime": "DHCP ist als aktiv konfiguriert, der Debian-Dienst wurde aber noch nicht laufend erkannt."
   },
   "fr-FR": {
     "vw_dhcpv4.title": "Serveur DHCPv4",
@@ -315,7 +325,7 @@
     "vw_dhcpv4.tab_ha": "Haute disponibilité",
     "vw_dhcpv4.tab_diag": "Validation & Aperçu",
     "vw_dhcpv4.enable_server": "Activer le serveur DHCPv4",
-    "vw_dhcpv4.enable_server_hint": "Bloqué automatiquement sur l'interface WAN (ens18)",
+    "vw_dhcpv4.enable_server_hint": "Bloqué automatiquement sur l'interface WAN",
     "vw_dhcpv4.field_interface": "Interface",
     "vw_dhcpv4.field_subnet": "Sous-réseau CIDR",
     "vw_dhcpv4.field_gateway": "Passerelle par défaut",
@@ -339,6 +349,8 @@
     "vw_dhcpv4.ha_title": "Haute disponibilité DHCP (Kea HA) :",
     "vw_dhcpv4.ha_part1": "le paquet",
     "vw_dhcpv4.ha_part2": "est optionnel et n'est pas installé dans cette image de base. La synchronisation active des baux nécessite Kea HA et un VLAN dédié entre les VM 104 et 108.",
-    "vw_dhcpv4.preview_title": "Aperçu généré (/etc/dnsmasq.d/aegis-dhcp.conf)"
+    "vw_dhcpv4.preview_title": "Aperçu généré (/etc/dnsmasq.d/aegis-dhcp.conf)",
+    "vw_dhcpv4.scope_required": "Le programme d’installation n’a pas conservé la plage DHCP. Saisissez la plage d’origine avant d’activer le service.",
+    "vw_dhcpv4.pending_runtime": "DHCP est configuré comme actif, mais le service Debian n’a pas encore été observé en cours d’exécution."
   }
 }

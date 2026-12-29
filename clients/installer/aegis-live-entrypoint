@@ -2,55 +2,60 @@
 set -uo pipefail
 export TERM="${TERM:-linux}"
 LOG="/var/log/aegis-installer.log"
-MODE="interactive"
+MODE="graphical"
 for arg in $(cat /proc/cmdline 2>/dev/null || true); do
-  case "$arg" in
-    aegis.mode=*) MODE="${arg#aegis.mode=}" ;;
-  esac
+  case "$arg" in aegis.mode=*) MODE="${arg#aegis.mode=}" ;; esac
 done
-
 while true; do
   clear
   case "$MODE" in
-    rescue)
-      /usr/local/sbin/aegis-rescue
-      RC=$?
+    graphical)
+      : > /run/aegis-installer-gui.result
+      if command -v xinit >/dev/null && [ -x /usr/local/sbin/aegis-installer-gui ]; then
+        # DRM devices may appear after the live installer service starts.
+        # Wait for the card instead of letting Xorg choose an unsafe fbdev path.
+        udevadm settle --timeout=10 >>"$LOG" 2>&1 || true
+        for ((attempt=0; attempt<15; attempt++)); do
+          compgen -G "/dev/dri/card[0-9]*" >/dev/null && break
+          sleep 1
+        done
+        if compgen -G "/dev/dri/card[0-9]*" >/dev/null; then
+          mkdir -p /etc/X11
+          cat > /etc/X11/xorg.conf <<'EOF'
+Section "Device"
+  Identifier "AEGIS"
+  Driver "modesetting"
+  Option "AccelMethod" "none"
+EndSection
+EOF
+          xinit /usr/local/sbin/aegis-installer-gui -- :0 vt1 -nolisten tcp -keeptty -config /etc/X11/xorg.conf >>"$LOG" 2>&1 || true
+        else
+          # Physical hardware without a DRM driver may still support Xorg auto-detection.
+          xinit /usr/local/sbin/aegis-installer-gui -- :0 vt1 -nolisten tcp -keeptty >>"$LOG" 2>&1 || true
+        fi
+      fi
+      if [ "$(cat /run/aegis-installer-gui.result 2>/dev/null || true)" = 0 ]; then
+        systemctl reboot
+        exit 0
+      fi
+      MODE=text
+      echo "Graphical installer closed or unavailable."
+      echo "No automatic disk installation will be started."
+      read -rp "[T] Text installer [S] Diagnostic shell [B] Reboot: " CH || true
+      case "${CH:-T}" in s|S) /bin/bash ;; b|B) systemctl reboot; exit 0 ;; esac
+      continue
       ;;
-    manual)
-      /usr/local/sbin/aegis-installer --manual 2>>"$LOG"
-      RC=$?
-      ;;
-    text)
-      /usr/local/sbin/aegis-installer --text 2>>"$LOG"
-      RC=$?
-      ;;
-    *)
-      /usr/local/sbin/aegis-installer 2>>"$LOG"
-      RC=$?
-      ;;
+    rescue) /usr/local/sbin/aegis-rescue; RC=$? ;;
+    manual|interactive) /usr/local/sbin/aegis-installer; RC=$? ;;
+    text) /usr/local/sbin/aegis-installer --text; RC=$? ;;
+    *) echo "Unknown installer mode"; RC=1 ;;
   esac
-
   if [ "$RC" -eq 0 ]; then
-    echo ""
     read -rp "Press Enter to reboot (or type 'shell' for diagnostics): " ANS || true
-    if [ "${ANS:-}" = "shell" ]; then
-      /bin/bash
-    else
-      systemctl reboot
-    fi
+    if [ "${ANS:-}" = "shell" ]; then /bin/bash; else systemctl reboot; exit 0; fi
   else
-    echo ""
-    echo "======================================================"
-    echo "  AEGIS Installer exited with code $RC"
-    echo "======================================================"
-    tail -n 15 "$LOG" 2>/dev/null || true
-    echo ""
-    echo "  [R] Retry installer   [S] Diagnostic shell   [B] Reboot"
-    read -rp "Choice [R/s/b]: " CH || true
-    case "${CH:-R}" in
-      s|S) /bin/bash ;;
-      b|B) systemctl reboot ;;
-      *) continue ;;
-    esac
+    echo "Installer exited with code $RC"
+    read -rp "[R] Retry installer [S] Diagnostic shell [B] Reboot: " CH || true
+    case "${CH:-R}" in s|S) /bin/bash ;; b|B) systemctl reboot; exit 0 ;; *) continue ;; esac
   fi
 done
