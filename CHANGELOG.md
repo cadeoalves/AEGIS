@@ -1,3 +1,9 @@
+## 1.0.0 — Stable channel promotion
+
+- Maintainer-authorized promotion of RC6 functionality to a genuine non-prerelease version; retain signature, checksum and rollback controls.
+- No new features or production certification. See KNOWN_LIMITATIONS.md for outstanding lab and deployment gates.
+- AGP only; no new ISO.
+
 ## 1.0.0-rc.6 — DHCP and truthful connection observation
 
 - Validate DHCP configuration and run the actual dnsmasq service; stop it on disable.

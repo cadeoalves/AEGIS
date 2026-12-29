@@ -1,6 +1,6 @@
-# AEGIS AI Firewall (`v1.0.0-rc.1`)
+# AEGIS AI Firewall (`v1.0.0`)
 
-> **EXPERIMENTAL RELEASE — NOT CERTIFIED FOR PRODUCTION USE**
+> **Stable-channel release by maintainer decision — NOT CERTIFIED FOR PRODUCTION USE. See known limitations.**
 
 Modular experimental firewall in Rust (`#![forbid(unsafe_code)]`) on Debian 13 AMD64 with **AGL v1.0** policy DSL, transactional `nftables` engine with durable rollback, 3-layer **DNS Intelligence**, **Suricata IDS/IPS**, **Threat Intelligence**, **AEGIS Vulnerability Intelligence (AVI)**, **Debian Package & Kernel Management**, **WireGuard VPN**, **Cluster HA (AGP v1.1)**, and **Quantum-Ready Security (AGP v1.2 — OpenSSL 3.5+ `X25519MLKEM768` + `Ed25519/ML-DSA-65`)**.
 

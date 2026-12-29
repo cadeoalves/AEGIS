@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "product": "aegis-firewall",
+  "version": "1.0.0",
+  "channel": "stable",
+  "architecture": "amd64",
+  "protocol_version": "1.2",
+  "minimum_version": "0.6.0",
+  "published_at": 1798544765,
+  "expires_at": 1801136765,
+  "requires_reboot": false,
+  "key_id": "public-root-2026",
+  "revoked": false,
+  "release_notes": "Maintainer-authorized stable-channel promotion of RC6, not production certified. DHCP fixes, scoped update consoles, kernel connection observation. See known limitations.",
+  "security_advisories": [],
+  "components": [
+    "aegis",
+    "aegis-agent",
+    "aegis-cluster",
+    "aegis-clusterd",
+    "aegis-connect",
+    "aegis-console",
+    "aegis-dns-bench",
+    "aegis-dns-proxy",
+    "aegis-fw-agent",
+    "aegis-nft-lab",
+    "aegis-pkg",
+    "aegis-protocol",
+    "aegis-update-server",
+    "aegis-updater",
+    "aglc"
+  ],
+  "artifacts": [
+    {
+      "name": "aegis",
+      "type": "bin",
+      "component": "core",
+      "sha256": "d53b1adc50de7f67e5965b8acb6d0a5c23b473a841e67321a28f59fa067d2957",
+      "size": 7704896
+    },
+    {
+      "name": "aegis-agent",
+      "type": "bin",
+      "component": "core",
+      "sha256": "5c54b045e54e7486bcdc0b1739a3017649c69affe2d325cb323e713663b21a64",
+      "size": 838608
+    },
+    {
+      "name": "aegis-cluster",
+      "type": "bin",
+      "component": "core",
+      "sha256": "1fb0eb0ad183ef733b5178b2873391d1089b50f4b100892809873d51a625523f",
+      "size": 895104
+    },
+    {
+      "name": "aegis-clusterd",
+      "type": "bin",
+      "component": "core",
+      "sha256": "66a1a9bbbb3d51810e174b2d27db8a81af7b2ccfc027d135a2aaabd534143494",
+      "size": 982912
+    },
+    {
+      "name": "aegis-connect",
+      "type": "bin",
+      "component": "core",
+      "sha256": "5e52026d99602cb7846cbc9405c2f8cb483c12fed2f5b23f71f1945d0bfa5254",
+      "size": 814592
+    },
+    {
+      "name": "aegis-console",
+      "type": "bin",
+      "component": "core",
+      "sha256": "ad595795e5143deee60c7b4f526c8ab361f9186b7421c258647c0a2ef12ae727",
+      "size": 969240
+    },
+    {
+      "name": "aegis-dns-bench",
+      "type": "bin",
+      "component": "core",
+      "sha256": "37151930e008b82e5803aac3d669d3cf34b2322d522c6e67daa87d43a6987d3c",
+      "size": 717136
+    },
+    {
+      "name": "aegis-dns-proxy",
+      "type": "bin",
+      "component": "core",
+      "sha256": "b4918f3466a4dce42c590c1cd16b43baca0ddafdbea6375fb072a5a31c65921f",
+      "size": 844416
+    },
+    {
+      "name": "aegis-fw-agent",
+      "type": "bin",
+      "component": "core",
+      "sha256": "e0d09f8843599ae58fb28d02cb70cb02bf26bfb23a8b5e29a1f0acffad364b0b",
+      "size": 1718232
+    },
+    {
+      "name": "aegis-nft-lab",
+      "type": "bin",
+      "component": "core",
+      "sha256": "656c08d2d855bdfa3679517f43c15028d37f16fce3b3f48d03550c4d217d6811",
+      "size": 862696
+    },
+    {
+      "name": "aegis-pkg",
+      "type": "bin",
+      "component": "core",
+      "sha256": "0b1b1d080b031671f287df4fb48b44f1582f2fcc975af571409526187a4e5ee7",
+      "size": 1044472
+    },
+    {
+      "name": "aegis-protocol",
+      "type": "bin",
+      "component": "core",
+      "sha256": "b8170ceda3188a02552e60f11e389f745fcc1de98ad3c89fb8a5186e86da70e4",
+      "size": 839488
+    },
+    {
+      "name": "aegis-update-server",
+      "type": "bin",
+      "component": "core",
+      "sha256": "289c2015d75e8602b8d035518c03f2f09ac15e947d696081184e8c9f32f165ca",
+      "size": 821240
+    },
+    {
+      "name": "aegis-updater",
+      "type": "bin",
+      "component": "core",
+      "sha256": "d4e76e23459d623fb252893820e914a5aff11b4ce49873437aac5bc246e0898c",
+      "size": 1133992
+    },
+    {
+      "name": "aglc",
+      "type": "bin",
+      "component": "core",
+      "sha256": "c04e781d061499c5823d4283e1950981c8d05f3038c970145b3e837eeaa85ee5",
+      "size": 723872
+    }
+  ],
+  "rollback_procedure": "Use Update Center rollback; if recovery_required use verified recovery media."
+}
