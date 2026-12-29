@@ -1,17 +1,17 @@
 {
-  "version": "1.0.1-rc.4",
-  "latest_version": "1.0.1-rc.4",
+  "version": "1.0.1-rc.5",
+  "latest_version": "1.0.1-rc.5",
   "channel": "beta",
   "architecture": "amd64",
-  "published_at": 1798555361,
-  "expires_at": 1801147361,
-  "commit": "dc6bf94",
+  "published_at": 1798570125,
+  "expires_at": 1801162125,
+  "commit": "21118df",
   "minimum_version": "0.6.0",
   "requires_reboot": false,
-  "manifest_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.1-rc.4/manifest.json",
-  "signature_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.1-rc.4/manifest.sig",
-  "download_url": "https://github.com/cadeoalves/AEGIS/releases/download/v1.0.1-rc.4/AEGIS-1.0.1-rc.4-amd64.agp",
-  "release_notes": "# AEGIS v1.0.1-rc.4 \u2014 experimental prerelease\n\nFor authorized laboratory testing only; not production-certified.\n\n- Local AEGIS Intelligence analyzes native Unbound query observations, with bounded temporary containment in explicitly autonomous modes.\n- Persistent AI mode, administrator allowlist precedence, protected infrastructure exclusions, audit evidence and resolver configuration validation.\n- Real ad/tracking seed domains, native DNS policy application, Content Shield profile application and updated DNS Shield UI.\n- Removes the internal laboratory latency widget; includes network/DHCP and installer source fixes from the preceding installer candidates.\n- AGP update only; no new ISO is included. External model-based DNS decisions, comprehensive feed synchronization and full appliance end-to-end testing remain pending.\n- Stable channel remains unchanged. Existing appliances retain their configured AI mode; enable autonomous mode explicitly through AEGIS Intelligence if desired.\n",
-  "manifest_sig_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.1-rc.4/manifest.sig",
-  "sha256": "27acb951d6978005f5a109f3f82c2389b87572eaa9b0a845efe3ea6c34199c14"
+  "manifest_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.1-rc.5/manifest.json",
+  "signature_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.1-rc.5/manifest.sig",
+  "download_url": "https://github.com/cadeoalves/AEGIS/releases/download/v1.0.1-rc.5/AEGIS-1.0.1-rc.5-amd64.agp",
+  "release_notes": "# AEGIS v1.0.1-rc.5 \u2014 experimental DNS Shield\n\n- Managed DNS blocklist synchronization, native Unbound enforcement and last-good retention.\n- Adult category automatically selects a dedicated adult feed when enabled, independent of AI advisory/autonomous mode.\n- General-purpose HaGeZi Multi Pro enabled by default/migrated for the existing advertising/tracking policy; editable list controls, status, counts and timestamps.\n- Built-in sources only, bounded downloads over verified HTTPS, no redirects or arbitrary URL input. Removed obsolete URLhaus hostfile endpoint (HTTP 410).\n- Actual isolated Debian/Unbound test: 241,904 general feed entries and 218,013 adult entries loaded; DNS A/AAAA adult source NXDOMAIN, general source NXDOMAIN, positive local answer, disabled adult rules removed.\n- Adult filtering remains an administrator-selected category. Client must use AEGIS DNS; browser DoH or other external DNS can bypass this protection. Counts refer to loaded list entries, not confirmed blocked client queries.\n- 132 Rust tests passed; six-locale frontend build and typecheck passed. Full installed-appliance validation remains pending. AGP-only experimental update; no new ISO or stable promotion.\n",
+  "manifest_sig_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.1-rc.5/manifest.sig",
+  "sha256": "fd2621eb469b0e62d520ef4967c301fb8faf1ed931d4e5d49c6a106305e36e11"
 }
