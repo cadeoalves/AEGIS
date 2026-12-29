@@ -103,12 +103,18 @@ onMounted(load)
         <tr v-for="r in data.ai_observation.rules" :key="r.domain"><td>{{ r.domain }}</td><td>{{ r.evidence?.join('; ') }}</td><td>{{ new Date(r.expires_at * 1000).toLocaleString() }}</td></tr>
       </tbody></table></div>
     </div>
+    <div v-if="data?.config?.enabled && data?.config?.block_external_dns_53" class="notice mb-2" :class="data?.enforcement?.redirect_verified ? 'ok' : 'warn'">
+      {{ t(data?.enforcement?.redirect_verified ? 'vw_dnss.enforce_ready' : 'vw_dnss.enforce_pending') }}
+      {{ data?.enforcement?.verified_count ?? 0 }}/{{ data?.enforcement?.lan_count ?? data?.lan_resolvers?.length ?? 0 }}
+      <div v-for="l in data?.lan_resolvers || []" :key="l.interface"><code>{{ l.interface }}: {{ l.address }}:53</code></div>
+    </div>
     <TabBar v-model="tab" :tabs="tabs" />
 
     <div v-if="tab === 'overview' && data" class="card">
       <div class="form-grid mb-2">
         <div class="field"><label>{{ t('vw_dnss.enable_lbl') }}</label><select v-model="data.config.enabled" class="select"><option :value="true">{{ t('vw_dnss.yes_enforce') }}</option><option :value="false">{{ t('vw_dnss.no') }}</option></select></div>
         <div class="field"><label>{{ t('vw_dnss.resp_mode') }}</label><select v-model="data.config.response_mode" class="select"><option value="nxdomain">NXDOMAIN</option><option value="zero_ip">0.0.0.0</option></select></div>
+        <div class="field"><label>{{ t('vw_dnss.enforce_dns') }}</label><select v-model="data.config.block_external_dns_53" class="select"><option :value="true">{{ t('vw_dnss.yes_enforce') }}</option><option :value="false">{{ t('vw_dnss.no') }}</option></select></div>
         <div class="field"><label>{{ t('vw_dnss.upstream_prof') }}</label><select v-model="data.config.upstream_profile" class="select"><option v-for="u in data.upstream_profiles" :key="u.id" :value="u.id">{{ u.name }} ({{ u.servers }})</option></select></div>
       </div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>{{ t('vw_dnss.col_cat') }}</th><th>{{ t('vw_dnss.col_desc') }}</th><th>{{ t('vw_dnss.col_seed') }}</th><th>{{ t('vw_dnss.col_state') }}</th></tr></thead><tbody>
@@ -161,6 +167,9 @@ onMounted(load)
       <div class="flex mb-2" style="gap:8px"><input v-model="testDom" class="input mono" style="max-width:300px" /><button class="btn btn-primary" @click="runTest">{{ t('vw_dnss.test_btn') }}</button></div>
       <div v-if="testRes" class="notice" :class="testRes.decision === 'block' ? 'warn' : 'ok'">
         <strong>{{ testRes.domain }} → {{ testRes.decision.toUpperCase() }}</strong> · {{ t('vw_dnss.layer') }}: {{ testRes.layer }} · {{ t('vw_dnss.cat') }}: {{ testRes.category || '—' }} · {{ testRes.reason }}
+        <div>{{ t('vw_dnss.live_test') }} — {{ testRes.resolver }}</div>
+        <div v-for="p in testRes.probes || []" :key="p.type"><code>{{ p.type }}: {{ p.error || (p.rcode === 3 ? 'NXDOMAIN' : p.rcode === 0 ? 'NOERROR' : 'RCODE ' + p.rcode) }} / {{ p.answers ?? '—' }}</code></div>
+        <div v-if="testRes.decision === 'block'">{{ t(testRes.matches_block_response ? 'vw_dnss.block_confirmed' : 'vw_dnss.block_not_confirmed') }}</div>
       </div>
     </div>
   </div>

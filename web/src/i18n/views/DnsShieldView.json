@@ -54,7 +54,13 @@
     "vw_dnss.policy_not_confirmed": "Query matches; responses not confirmed",
     "vw_dnss.feed_help": "Enabled lists synchronize automatically; save and apply, then refresh to see cached domain counts. Adult filtering follows its category policy.",
     "vw_dnss.feed_domains": "Loaded domains",
-    "vw_dnss.feed_sync": "Last synchronization"
+    "vw_dnss.feed_sync": "Last synchronization",
+    "vw_dnss.enforce_dns": "Force IPv4 LAN DNS to AEGIS (port 53)",
+    "vw_dnss.enforce_ready": "Verified DNS redirection",
+    "vw_dnss.enforce_pending": "DNS redirection not fully verified",
+    "vw_dnss.live_test": "Live resolver response",
+    "vw_dnss.block_confirmed": "Expected blocking response observed",
+    "vw_dnss.block_not_confirmed": "Blocking response not confirmed"
   },
   "pt-BR": {
     "vw_dnss.subtitle": "Proteção do resolvedor nativo gerenciada pela AEGIS Intelligence",
@@ -111,7 +117,13 @@
     "vw_dnss.policy_not_confirmed": "Correspondências; respostas não confirmadas",
     "vw_dnss.feed_help": "As listas habilitadas sincronizam automaticamente; salve e aplique, depois atualize para ver a quantidade de domínios carregados. O filtro adulto segue a política da categoria.",
     "vw_dnss.feed_domains": "Domínios carregados",
-    "vw_dnss.feed_sync": "Última sincronização"
+    "vw_dnss.feed_sync": "Última sincronização",
+    "vw_dnss.enforce_dns": "Forçar DNS IPv4 da LAN para AEGIS (porta 53)",
+    "vw_dnss.enforce_ready": "Redirecionamento DNS verificado",
+    "vw_dnss.enforce_pending": "Redirecionamento DNS ainda não verificado em todas as LANs",
+    "vw_dnss.live_test": "Resposta real do resolvedor",
+    "vw_dnss.block_confirmed": "Resposta de bloqueio esperada observada",
+    "vw_dnss.block_not_confirmed": "Resposta de bloqueio não confirmada"
   },
   "pt-PT": {
     "vw_dnss.subtitle": "Proteção do resolvedor nativo gerida pela AEGIS Intelligence",
@@ -168,7 +180,13 @@
     "vw_dnss.policy_not_confirmed": "Correspondências; respostas não confirmadas",
     "vw_dnss.feed_help": "As listas ativadas sincronizam automaticamente; guarde e aplique, depois atualize para ver o número de domínios carregados. O filtro adulto segue a política da categoria.",
     "vw_dnss.feed_domains": "Domínios carregados",
-    "vw_dnss.feed_sync": "Última sincronização"
+    "vw_dnss.feed_sync": "Última sincronização",
+    "vw_dnss.enforce_dns": "Forçar DNS IPv4 da LAN para AEGIS (porta 53)",
+    "vw_dnss.enforce_ready": "Redirecionamento DNS verificado",
+    "vw_dnss.enforce_pending": "Redirecionamento DNS ainda não verificado em todas as LAN",
+    "vw_dnss.live_test": "Resposta real do resolvedor",
+    "vw_dnss.block_confirmed": "Resposta de bloqueio esperada observada",
+    "vw_dnss.block_not_confirmed": "Resposta de bloqueio não confirmada"
   },
   "es-ES": {
     "vw_dnss.subtitle": "Protección del resolvedor nativo gestionada por AEGIS Intelligence",
@@ -225,7 +243,13 @@
     "vw_dnss.policy_not_confirmed": "Coincidencias; respuestas no confirmadas",
     "vw_dnss.feed_help": "Las listas activadas se sincronizan automáticamente; guarda y aplica, luego actualiza para ver los dominios cargados. El filtro adulto sigue la política de categoría.",
     "vw_dnss.feed_domains": "Dominios cargados",
-    "vw_dnss.feed_sync": "Última sincronización"
+    "vw_dnss.feed_sync": "Última sincronización",
+    "vw_dnss.enforce_dns": "Forzar DNS IPv4 de LAN hacia AEGIS (puerto 53)",
+    "vw_dnss.enforce_ready": "Redirección DNS verificada",
+    "vw_dnss.enforce_pending": "Redirección DNS no verificada en todas las LAN",
+    "vw_dnss.live_test": "Respuesta real del resolvedor",
+    "vw_dnss.block_confirmed": "Respuesta de bloqueo esperada observada",
+    "vw_dnss.block_not_confirmed": "Respuesta de bloqueo no confirmada"
   },
   "de-DE": {
     "vw_dnss.subtitle": "Nativer DNS-Schutz durch AEGIS Intelligence",
@@ -282,7 +306,13 @@
     "vw_dnss.policy_not_confirmed": "Treffer; Antworten nicht bestätigt",
     "vw_dnss.feed_help": "Aktivierte Listen werden automatisch synchronisiert. Speichern und anwenden, dann aktualisieren, um die geladenen Domains anzuzeigen. Der Erwachsenenfilter folgt der Kategorie.",
     "vw_dnss.feed_domains": "Geladene Domains",
-    "vw_dnss.feed_sync": "Letzte Synchronisierung"
+    "vw_dnss.feed_sync": "Letzte Synchronisierung",
+    "vw_dnss.enforce_dns": "IPv4-LAN-DNS zu AEGIS erzwingen (Port 53)",
+    "vw_dnss.enforce_ready": "DNS-Umleitung verifiziert",
+    "vw_dnss.enforce_pending": "DNS-Umleitung nicht vollständig verifiziert",
+    "vw_dnss.live_test": "Reale Resolverantwort",
+    "vw_dnss.block_confirmed": "Erwartete Blockantwort beobachtet",
+    "vw_dnss.block_not_confirmed": "Blockantwort nicht bestätigt"
   },
   "fr-FR": {
     "vw_dnss.subtitle": "Protection du résolveur natif gérée par AEGIS Intelligence",
@@ -339,6 +369,12 @@
     "vw_dnss.policy_not_confirmed": "Correspondances ; réponses non confirmées",
     "vw_dnss.feed_help": "Les listes activées se synchronisent automatiquement ; enregistrez et appliquez, puis actualisez pour voir les domaines chargés. Le filtre adulte suit la catégorie.",
     "vw_dnss.feed_domains": "Domaines chargés",
-    "vw_dnss.feed_sync": "Dernière synchronisation"
+    "vw_dnss.feed_sync": "Dernière synchronisation",
+    "vw_dnss.enforce_dns": "Forcer le DNS IPv4 LAN vers AEGIS (port 53)",
+    "vw_dnss.enforce_ready": "Redirection DNS vérifiée",
+    "vw_dnss.enforce_pending": "Redirection DNS non vérifiée sur tous les LAN",
+    "vw_dnss.live_test": "Réponse réelle du résolveur",
+    "vw_dnss.block_confirmed": "Réponse de blocage attendue observée",
+    "vw_dnss.block_not_confirmed": "Réponse de blocage non confirmée"
   }
 }

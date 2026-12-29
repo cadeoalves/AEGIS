@@ -201,6 +201,12 @@ fn write_stats(path: &PathBuf, engine: &DnsIntelEngine, upstream_errors: u64, pk
 }
 
 fn main() -> std::io::Result<()> {
+    if env::args().nth(1).as_deref()==Some("--test-live-dns") {
+        let domain=env::args().nth(2).unwrap_or_else(||"doubleclick.net".into());
+        println!("{}",aegis::dns_shield::test_live_resolution(&aegis::dns_shield::load_config(),&domain).to_json_string());
+        return Ok(());
+    }
+
     if env::args().nth(1).as_deref()==Some("--refresh-shield-feeds") {
         println!("{}",aegis::dns_shield::refresh_enabled_feeds(&aegis::dns_shield::load_config(),true).to_json_string());
         return Ok(());

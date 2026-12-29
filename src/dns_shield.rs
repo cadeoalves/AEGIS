@@ -72,7 +72,8 @@ pub fn default_config() -> Value {
         ("enabled", Value::Bool(true)),
         ("response_mode", Value::String("nxdomain".into())),
         ("upstream_profile", Value::String("cloudflare_malware".into())),
-        ("block_external_dns_53", Value::Bool(false)),
+        ("block_external_dns_53", Value::Bool(true)),
+        ("dns_enforcement_version", Value::Number(1.0)),
         ("ai_async_classification", Value::Bool(true)),
         ("categories", Value::Object(cats)),
         ("allowlist", Value::Array(vec![Value::String("fw.aegis.lab".into()), Value::String("debian.org".into()), Value::String("github.com".into()), Value::String("githubusercontent.com".into()), Value::String("githubassets.com".into())])),
@@ -99,6 +100,123 @@ pub fn native_unbound() -> bool {
         || Path::new(UNBOUND_SHIELD_CONF).exists()
 }
 
+pub const NATIVE_LISTEN_CONF: &str = "/etc/unbound/unbound.conf.d/aegis-installer-lan.conf";
+
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub struct DnsLan { pub interface: String, pub addr: std::net::Ipv4Addr, pub network: String }
+
+fn assigned_dns_lans(assignments:&[Value],live:&[crate::network::DiscoveredInterface])->Vec<DnsLan> {
+    let mut result=Vec::new();
+    for a in assignments {
+        if a.get_bool("enabled")!=Some(true) || !matches!(a.get_str("role"),Some("LAN"|"VLAN"|"DMZ")) {continue;}
+        let name=a.get_str("name").unwrap_or("");
+        if crate::policy::validate_interface_name(name).is_err(){continue;}
+        let Some(cidr)=a.get_str("cidr") else {continue;};
+        let Some((ip,prefix))=cidr.split_once('/') else {continue;};
+        let Ok(addr)=ip.parse::<std::net::Ipv4Addr>() else {continue;};
+        let Ok(p)=prefix.parse::<u32>() else {continue;};
+        if p==0 || p>30 || addr.is_loopback() || addr.is_unspecified() || addr.is_multicast() {continue;}
+        if !live.iter().any(|i|i.name==name && i.ipv4.iter().any(|v|v==cidr)){continue;}
+        let mask=u32::MAX << (32-p);
+        result.push(DnsLan{interface:name.into(),addr,network:format!("{}/{}",std::net::Ipv4Addr::from(u32::from(addr)&mask),p)});
+    }
+    result.sort_by(|a,b|a.interface.cmp(&b.interface));
+    result.dedup_by(|a,b|a.interface==b.interface);
+    result
+}
+pub fn native_dns_lans()->Vec<DnsLan>{
+    assigned_dns_lans(&crate::services::dhcp_interfaces(),&crate::network::discover_interfaces())
+}
+pub fn render_native_dns_listeners(lans:&[DnsLan])->String{
+    let mut out=String::from("# AEGIS managed LAN DNS listeners
+server:
+  interface: 127.0.0.1@53
+");
+    let mut ips=BTreeSet::new();let mut nets=BTreeSet::new();
+    for lan in lans {
+        if ips.insert(lan.addr) {out.push_str(&format!("  interface: {}@53
+",lan.addr));}
+        if nets.insert(&lan.network) {out.push_str(&format!("  access-control: {} allow
+",lan.network));}
+    }
+    out
+}
+pub fn render_dns_redirect(lans:&[DnsLan],enabled:bool)->String {
+    let mut out=String::from("add table inet aegis_dns_guard
+delete table inet aegis_dns_guard
+table inet aegis_dns_guard {
+ chain redirect_dns { type nat hook prerouting priority -105; policy accept;
+");
+    if enabled {for lan in lans {
+        // Explicit IPv4 destination matches the Unbound bound address; only ingress LAN/VLAN/DMZ.
+        out.push_str(&format!(r#"  iifname "{}" ip saddr {} udp dport 53 counter dnat ip to {}:53
+  iifname "{}" ip saddr {} tcp dport 53 counter dnat ip to {}:53
+"#,lan.interface,lan.network,lan.addr,lan.interface,lan.network,lan.addr));
+    }}
+    out.push_str(" }
+}
+");out
+}
+fn dns_wire_probe(server:std::net::Ipv4Addr,domain:&str,qtype:u16)->Result<(u8,u16,bool),String>{
+    use std::{net::UdpSocket,time::Duration};
+    let d=normalize_domain(domain).ok_or("invalid domain")?;
+    let id=(now_epoch() as u16)^((qtype as u16)<<8);
+    let mut q=Vec::new();
+    for n in [id,0x0100,1,0,0,0] {q.extend_from_slice(&n.to_be_bytes());}
+    for l in d.split('.') {q.push(l.len() as u8);q.extend_from_slice(l.as_bytes());}
+    q.push(0);q.extend_from_slice(&qtype.to_be_bytes());q.extend_from_slice(&1u16.to_be_bytes());
+    let sock=UdpSocket::bind("0.0.0.0:0").map_err(|e|e.to_string())?;
+    sock.set_read_timeout(Some(Duration::from_millis(750))).map_err(|e|e.to_string())?;
+    sock.connect((server,53)).map_err(|e|e.to_string())?;
+    sock.send(&q).map_err(|e|e.to_string())?;
+    let mut buf=[0u8;4096];let n=sock.recv(&mut buf).map_err(|e|e.to_string())?;
+    let b=&buf[..n];
+    if n<12 || b[..2]!=id.to_be_bytes() || b[2]&0x80==0 || b[2]&2!=0 {return Err("invalid or truncated DNS response".into());}
+    let rcode=b[3]&15;let answers=u16::from_be_bytes([b[6],b[7]]);
+    // For null responses inspect actual RDATA; do not infer a block from answer count.
+    let mut offset=12;
+    fn skip_name(b:&[u8],o:&mut usize)->Option<()> {
+        loop {let len=*b.get(*o)?;*o+=1;if len==0{return Some(());}if len&0xc0==0xc0{b.get(*o)?;*o+=1;return Some(());}if len>63{return None;}*o+=len as usize;if *o>b.len(){return None;}}
+    }
+    let qd=u16::from_be_bytes([b[4],b[5]]);
+    for _ in 0..qd {skip_name(b,&mut offset).ok_or("invalid question")?;offset+=4;}
+    let mut zero=false;let mut nonzero=false;
+    for _ in 0..answers {skip_name(b,&mut offset).ok_or("invalid answer name")?;
+        let rr=b.get(offset..offset+10).ok_or("invalid answer")?;
+        let typ=u16::from_be_bytes([rr[0],rr[1]]);let len=u16::from_be_bytes([rr[8],rr[9]]) as usize;offset+=10;
+        let data=b.get(offset..offset+len).ok_or("invalid record")?;offset+=len;
+        if typ==qtype && ((typ==1&&len==4)||(typ==28&&len==16)){if data.iter().all(|v|*v==0){zero=true;}else{nonzero=true;}}
+    }
+    Ok((rcode,answers,zero&&!nonzero))
+}
+pub fn test_live_resolution(cfg:&Value,domain:&str)->Value {
+    let mut decision=evaluate_domain(cfg,domain).as_object().cloned().unwrap_or_default();
+    if let Some(domain)=normalize_domain(domain) {
+        let block=decision.get("decision").and_then(Value::as_str)==Some("block");
+        let zero=cfg.get_str("response_mode")==Some("zero_ip");
+        let mut probes=Vec::new();
+        // Both IPv4 and IPv6 records queried at the actual local resolver (not the policy simulator).
+        for (typ,label) in [(1,"A"),(28,"AAAA")] {
+            let result=dns_wire_probe(std::net::Ipv4Addr::LOCALHOST,&domain,typ);
+            let probe=match result{
+                Ok((rc,answers,null))=>obj(vec![("type",Value::String(label.into())),("rcode",Value::Number(rc as f64)),("answers",Value::Number(answers as f64)),("matches_block_response",Value::Bool(block && (if zero {rc==0 && null}else{rc==3}))) ]),
+                Err(e)=>obj(vec![("type",Value::String(label.into())),("error",Value::String(e))]),
+            };probes.push(probe);
+        }
+        let confirmed=block&&probes.iter().all(|p|p.get_bool("matches_block_response")==Some(true));
+        decision.insert("resolver".into(),Value::String("127.0.0.1:53".into()));
+        decision.insert("probes".into(),Value::Array(probes));
+        decision.insert("matches_block_response".into(),Value::Bool(confirmed));
+    }
+    Value::Object(decision)
+}
+pub fn native_dns_ready(server:std::net::Ipv4Addr)->bool{
+    dns_wire_probe(server,"dns-shield-ready.aegis.invalid",1).map(|(r,n,_)|r==0&&n>0).unwrap_or(false) && native_dns_probe(server,"dns-shield-block.aegis.invalid",true)
+}
+pub fn native_dns_probe(server:std::net::Ipv4Addr,domain:&str,zero:bool)->bool{
+    [1,28].into_iter().all(|typ|dns_wire_probe(server,domain,typ).map(|(r,_,n)|if zero{r==0&&n}else{r==3}).unwrap_or(false))
+}
+
 // Only fixed, reviewed HTTPS URLs are fetched. Never trust a client-supplied URL.
 const SOURCES: &[(&str,&str,&str,&str,&str)] = &[
     ("hagezi","HaGeZi Multi Pro","https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/pro.txt","plain","GPL-3.0"),
@@ -119,6 +237,12 @@ fn selected(cfg:&Value,id:&str)->bool {
 }
 fn source_config(cfg:&Value)->Value {
     let mut m=cfg.as_object().cloned().unwrap_or_default();
+    // Previous releases exposed this switch without implementing it. Enable
+    // enforcement on supported LANs by default; subsequent administrator opt-outs persist.
+    if cfg.get_u64("dns_enforcement_version").unwrap_or(0)==0 {
+        m.insert("block_external_dns_53".into(),Value::Bool(true));
+        m.insert("dns_enforcement_version".into(),Value::Number(1.0));
+    }
     let mut catalog=source_catalog();
     let old=cfg.get("sources").and_then(Value::as_array).unwrap_or(&[]);
     let migrate=cfg.get_u64("source_policy_version").unwrap_or(0)==0;
@@ -142,7 +266,7 @@ fn publish_feed(path:&Path,bytes:&[u8])->Result<(),String> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let tmp=path.with_extension(format!("{}.{}.tmp",std::process::id(),now_epoch()));
-    let mut f=fs::OpenOptions::new().create_new(true).write(true).mode(0o640).open(&tmp).map_err(|e|e.to_string())?;
+    let mut f=fs::OpenOptions::new().create_new(true).write(true).mode(0o644).open(&tmp).map_err(|e|e.to_string())?;
     let result=(||{f.write_all(bytes)?;f.sync_all()?;fs::rename(&tmp,path)})();
     if result.is_err(){let _=fs::remove_file(tmp);}
     result.map_err(|e|e.to_string())
@@ -164,6 +288,13 @@ pub fn refresh_enabled_feeds(cfg:&Value,force:bool)->Value {
     let mut results=Vec::new();
     for (id,_,url,_,_) in SOURCES {
         if !selected(cfg,id){continue;}
+        use std::os::unix::fs::PermissionsExt;
+        for path in [feed_path(id),feed_status_path(id)] {
+            use std::os::unix::fs::OpenOptionsExt;
+            if let Ok(f)=fs::OpenOptions::new().read(true).custom_flags(0x20000|0x800).open(&path) {
+                if f.metadata().map(|m|m.is_file()).unwrap_or(false) {let _=f.set_permissions(fs::Permissions::from_mode(0o644));}
+            }
+        }
         let previous=read_feed_status(id);
         let last=previous.get_u64("last_attempt").unwrap_or(0);
         let success=previous.get_u64("last_success").unwrap_or(0);
@@ -374,11 +505,12 @@ pub fn render_unbound_shield_conf(cfg: &Value) -> String {
     let mut out = String::from("# AEGIS DNS Shield — managed\nserver:\n");
     if cfg.get_bool("enabled").unwrap_or(true) {out.push_str("  log-queries: yes\n  log-local-actions: yes\n");} else {out.push_str("  log-queries: no\n  log-local-actions: no\n");}
     if !cfg.get_bool("enabled").unwrap_or(true) { return out; }
+    out.push_str("  local-zone: \"dns-shield-ready.aegis.invalid.\" static\n  local-data: \"dns-shield-ready.aegis.invalid. 60 IN A 192.0.2.53\"\n  local-zone: \"dns-shield-block.aegis.invalid.\" always_null\n");
     let mut allow = BTreeSet::new();
     let mut block = BTreeSet::new();
     for (key, set) in [("allowlist", &mut allow), ("blocklist", &mut block)] {
         if let Some(arr) = cfg.get(key).and_then(|v| v.as_array()) {
-            for v in arr { if let Some(d) = v.as_str().and_then(normalize_domain) { set.insert(d); } }
+            for v in arr { if let Some(d) = v.as_str().and_then(normalize_domain) { if !matches!(d.as_str(),"dns-shield-ready.aegis.invalid"|"dns-shield-block.aegis.invalid"){set.insert(d);} } }
         }
     }
     if let Some(Value::Object(cats)) = cfg.get("categories") {
@@ -546,6 +678,7 @@ pub fn collect_live_stats() -> Value {
                 }
                 if p.len()!=4 || p[0].parse::<std::net::IpAddr>().is_err() || p[3]!="IN" {continue;}
                 let Some(domain)=normalize_domain(p[1]) else {continue;};
+                if domain=="dns-shield-ready.aegis.invalid"||domain=="dns-shield-block.aegis.invalid"{continue;}
                 let ts=ln.split_whitespace().next().and_then(|s|s.split('.').next()).and_then(|s|s.parse::<u64>().ok()).unwrap_or(0);
                 let policy=evaluate_domain(&cfg,&domain);
                 let matched=policy.get_str("decision")==Some("block");
@@ -669,6 +802,8 @@ pub fn overview_json() -> Value {
         ("stats", live_stats()),
         ("shield_file", Value::String(if Path::new(UNBOUND_SHIELD_CONF).exists() { UNBOUND_SHIELD_CONF } else { DNSMASQ_SHIELD_CONF }.into())),
         ("shield_file_exists", Value::Bool(Path::new(UNBOUND_SHIELD_CONF).exists() || Path::new(DNSMASQ_SHIELD_CONF).exists())),
+        ("enforcement", fs::read_to_string("/var/lib/aegis/dns_shield/enforcement.json").ok().and_then(|s|parse(&s).ok()).filter(|v|now_epoch().saturating_sub(v.get_u64("timestamp").unwrap_or(0))<120).unwrap_or(Value::Null)),
+        ("lan_resolvers", Value::Array(native_dns_lans().iter().map(|l|obj(vec![("interface",Value::String(l.interface.clone())),("address",Value::String(l.addr.to_string())),("network",Value::String(l.network.clone()))])).collect())),
         ("resolver_active", Value::Bool(Command::new("systemctl").args(["is-active","--quiet",if Path::new(UNBOUND_SHIELD_CONF).exists() {"unbound"} else {"dnsmasq"}]).status().map(|s|s.success()).unwrap_or(false))),
         ("ai_mode", Value::String(load_ai_mode().as_str().into())),
         ("ai_observation", fs::read_to_string(AI_STATE_FILE).ok().and_then(|s|parse(&s).ok()).filter(|v|now_epoch().saturating_sub(v.get_u64("timestamp").unwrap_or(0))<90).unwrap_or(Value::Null)),
@@ -678,6 +813,23 @@ pub fn overview_json() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_dns_enforcement_render_and_migration() {
+        let lan=DnsLan{interface:"lan0.20".into(),addr:"192.168.20.1".parse().unwrap(),network:"192.168.20.0/24".into()};
+        let listeners=render_native_dns_listeners(&[lan.clone()]);
+        assert!(listeners.contains("interface: 192.168.20.1@53"));
+        assert!(listeners.contains("access-control: 192.168.20.0/24 allow"));
+        let rules=render_dns_redirect(&[lan.clone()],true);
+        assert!(rules.contains(r#"iifname "lan0.20" ip saddr 192.168.20.0/24 udp dport 53 counter dnat ip to 192.168.20.1:53"#));
+        assert!(rules.contains("tcp dport 53"));
+        assert!(!render_dns_redirect(&[lan],false).contains("dnat"));
+        let old=parse(r#"{"enabled":true,"block_external_dns_53":false}"#).unwrap();
+        assert_eq!(source_config(&old).get_bool("block_external_dns_53"),Some(true));
+        let optout=parse(r#"{"enabled":true,"dns_enforcement_version":1,"block_external_dns_53":false}"#).unwrap();
+        assert_eq!(source_config(&optout).get_bool("block_external_dns_53"),Some(false));
+        assert!(render_unbound_shield_conf(&default_config()).contains("dns-shield-block.aegis.invalid."));
+    }
 
     #[test]
     fn feed_category_selection_and_fixed_url() {

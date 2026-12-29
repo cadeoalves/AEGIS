@@ -6597,7 +6597,7 @@ fn route_api(
             if let Err(e) = require_auth(st, req, true) { return e; }
             let Ok(b) = parse_body_json(req) else { return ("400 Bad Request", obj(vec![("error", Value::String("invalid JSON".into()))])); };
             let dom = b.get_str("domain").unwrap_or("");
-            ("200 OK", crate::dns_shield::evaluate_domain(&crate::dns_shield::load_config(), dom))
+            ("200 OK", crate::dns_shield::test_live_resolution(&crate::dns_shield::load_config(), dom))
         }
         ("POST", "/api/v1/dns-shield/apply") => {
             let sess = match require_auth(st, req, true) { Ok(s) => s, Err(e) => return e };

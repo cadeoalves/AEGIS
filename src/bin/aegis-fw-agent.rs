@@ -155,15 +155,63 @@ fn apply_service_file_transactional(
     }
 }
 
-fn apply_native_dns_policy(cfg:&Value)->Result<Value,String> {
-    let target=std::path::Path::new(aegis::dns_shield::UNBOUND_SHIELD_CONF);
-    let rendered=aegis::dns_shield::render_unbound_shield_conf(cfg);
-    if fs::read_to_string(target).ok().as_deref()==Some(rendered.as_str()) &&
-        std::process::Command::new("systemctl").args(["is-active","--quiet","unbound"]).status().map(|s|s.success()).unwrap_or(false) {
-        return Ok(obj(vec![("status",Value::String("unchanged_and_running".into()))]));
+fn sync_dns_guard(lans:&[aegis::dns_shield::DnsLan],enabled:bool)->Result<(),String>{
+    let content=aegis::dns_shield::render_dns_redirect(lans,enabled);
+    use std::{io::Write,process::Stdio};
+    // Supply rules directly over stdin (no root writes through a web-writable path).
+    for args in [vec!["-c","-f","-"],vec!["-f","-"]] {
+        let mut child=std::process::Command::new("nft").args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e|e.to_string())?;
+        child.stdin.take().ok_or("nft stdin unavailable")?.write_all(content.as_bytes()).map_err(|e|e.to_string())?;
+        let o=child.wait_with_output().map_err(|e|e.to_string())?;
+        if !o.status.success(){return Err(format!("DNS redirect failed: {}",String::from_utf8_lossy(&o.stderr)));}
     }
+    Ok(())
+}
+fn apply_native_dns_policy(cfg:&Value)->Result<Value,String> {
+    use aegis::dns_shield as dns;
+    let target=std::path::Path::new(dns::UNBOUND_SHIELD_CONF);
+    let listener=std::path::Path::new(dns::NATIVE_LISTEN_CONF);
+    let rendered=dns::render_unbound_shield_conf(cfg);
     let backup=std::path::Path::new("/var/lib/aegis/backups");
-    apply_service_file_transactional(target,backup,&backup.join("aegis-unbound-shield.conf.prev"),rendered.as_bytes(),"unbound",true)
+    let lans=dns::native_dns_lans();
+    let enabled=cfg.get_bool("enabled").unwrap_or(true);
+    let redirect=enabled && cfg.get_bool("block_external_dns_53").unwrap_or(true);
+    let mut changed=false;
+    // Do not guess interfaces or overwrite the last working listener when assignments and kernel disagree.
+    if !lans.is_empty() && listener.exists() {
+        let desired=dns::render_native_dns_listeners(&lans);
+        if fs::read_to_string(listener).ok().as_deref()!=Some(desired.as_str()) {
+            sync_dns_guard(&[],false)?;
+            apply_service_file_transactional(listener,backup,&backup.join("aegis-installer-lan.conf.prev"),desired.as_bytes(),"unbound",true)?;
+            changed=true;
+        }
+    }
+    if fs::read_to_string(target).ok().as_deref()!=Some(rendered.as_str()) ||
+        !std::process::Command::new("systemctl").args(["is-active","--quiet","unbound"]).status().map(|s|s.success()).unwrap_or(false) {
+        sync_dns_guard(&[],false)?;
+        apply_service_file_transactional(target,backup,&backup.join("aegis-unbound-shield.conf.prev"),rendered.as_bytes(),"unbound",true)?;
+        changed=true;
+    }
+    // Both resolver-local positive and null-block canaries must succeed before
+    // rewiring traffic. Canaries are excluded from reported client counters.
+    let mut healthy=Vec::new();
+    if redirect {for lan in &lans {
+        if dns::native_dns_ready(lan.addr) {healthy.push(lan.clone());}
+    }}
+    let verified=redirect&&!lans.is_empty()&&healthy.len()==lans.len();
+    sync_dns_guard(&healthy,redirect)?;
+    let result=obj(vec![("status",Value::String(if changed{"applied_and_running"}else{"unchanged_and_running"}.into())),("timestamp",Value::Number(aegis::auth::now_epoch() as f64)),("redirect_requested",Value::Bool(redirect)),("redirect_verified",Value::Bool(verified)),("lan_count",Value::Number(lans.len() as f64)),("verified_count",Value::Number(healthy.len() as f64)),("health_check",Value::String("local DNS canaries A/AAAA".into()))]);
+    let path=std::path::Path::new("/var/lib/aegis/dns_shield/enforcement.json");
+    // Report contains counts, not private client DNS histories.
+    let tmp=path.with_extension(format!("{}.{}.tmp",std::process::id(),aegis::auth::now_epoch()));
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::io::Write;
+    if let Ok(mut f)=fs::OpenOptions::new().write(true).create_new(true).mode(0o644).open(&tmp) {
+        if f.write_all(result.to_json_string().as_bytes()).is_ok() && f.sync_all().is_ok(){let _=fs::rename(&tmp,path);}
+        let _=fs::remove_file(&tmp);
+    }
+    if redirect&&!verified{return Err(format!("DNS redirect not fully enforced: {}/{} LAN resolvers verified. Unverified networks were not redirected.",healthy.len(),lans.len()));}
+    Ok(result)
 }
 
 fn publish_dns_ai_state(v:&Value)->Result<(),String> {
@@ -172,7 +220,14 @@ fn publish_dns_ai_state(v:&Value)->Result<(),String> {
     let tmp=target.with_extension(format!("{}.{}.tmp",std::process::id(),aegis::auth::now_epoch()));
     use std::os::unix::fs::OpenOptionsExt;
     let mut f=fs::OpenOptions::new().create_new(true).write(true).mode(0o640).open(&tmp).map_err(|e|e.to_string())?;
-    let result=(|| {f.write_all(v.to_json_string().as_bytes())?; f.sync_all()?; fs::rename(&tmp,target)})();
+    let result=(|| {
+        f.write_all(v.to_json_string().as_bytes())?;
+        f.sync_all()?;
+        // Recent client queries are sensitive: root-owned, readable only by the AEGIS group.
+        let group=std::process::Command::new("chgrp").arg("aegis").arg(&tmp).status()?;
+        if !group.success(){return Err(std::io::Error::other("cannot assign DNS stats to aegis group"));}
+        fs::rename(&tmp,target)
+    })();
     if result.is_err(){let _=fs::remove_file(&tmp);}
     result.map_err(|e|e.to_string())
 }
