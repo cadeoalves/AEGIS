@@ -1,6 +1,19 @@
 {
+  "version": "1.0.0",
+  "latest_version": "1.0.0",
   "channel": "stable",
   "architecture": "amd64",
-  "latest_version": null,
-  "status": "pending_72h_and_external_gates"
+  "published_at": 1798544765,
+  "expires_at": 1801136765,
+  "commit": "8a19cfe",
+  "minimum_version": "0.6.0",
+  "requires_reboot": false,
+  "manifest_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.0/manifest.json",
+  "signature_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.0/manifest.sig",
+  "download_url": "https://github.com/cadeoalves/AEGIS/releases/download/v1.0.0/AEGIS-1.0.0-amd64.agp",
+  "release_notes": "Maintainer-authorized stable-channel promotion of RC6 functionality. Not certified for production; see known limitations.",
+  "manifest_sig_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.0/manifest.sig",
+  "sha256": "418b766c9b47fdb2db95e7496465b612306ac7e17b9dede8f01c6e7a014118d4",
+  "status": "available",
+  "production_ready": false
 }
