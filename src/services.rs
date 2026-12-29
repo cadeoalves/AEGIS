@@ -131,34 +131,51 @@ fn read_json(path: &str) -> Value {
 }
 
 /// Explicit network assignments supersede installation roles. No Linux device name implies WAN.
+pub fn canonical_interface_role(role: &str) -> String {
+    match role.trim().to_ascii_uppercase().as_str() {
+        "MANAGER" | "MANAGEMENT" | "MGMT" => "MGMT".into(),
+        "LAN_LAB" => "LAN".into(),
+        other => other.into(),
+    }
+}
+
 fn dhcp_interfaces_from(config: &Value, install: &Value) -> Vec<Value> {
     let mut items = Vec::new();
-    if let Some(arr) = config.get("interface_configs").and_then(Value::as_array).filter(|a| !a.is_empty()) {
-        for v in arr {
-            if let Some(n) = v.get_str("name").filter(|n| crate::policy::validate_interface_name(n).is_ok()) {
-                items.push(obj(vec![
-                    ("name", Value::String(n.into())),
-                    ("role", Value::String(v.get_str("role").unwrap_or("OTHER").to_uppercase())),
-                    ("enabled", Value::Bool(v.get_bool("enabled").unwrap_or(true))),
-                    ("cidr", Value::String(v.get("ipv4_addresses").and_then(Value::as_array).and_then(|a| a.first()).and_then(Value::as_str).unwrap_or("").into())),
-                ]));
+    let mut seen = BTreeSet::new();
+    for key in ["interface_configs", "vlans", "bridges", "bonds"] {
+        if let Some(arr) = config.get(key).and_then(Value::as_array) {
+            for v in arr {
+                if let Some(n) = v.get_str("name").filter(|n| crate::policy::validate_interface_name(n).is_ok()) {
+                    if !seen.insert(n.to_string()) { continue; }
+                    let role = v.get_str("role").unwrap_or(if key == "vlans" {"VLAN"} else {"OTHER"});
+                    let cidr = v.get("ipv4_addresses").and_then(Value::as_array).and_then(|a| a.first()).and_then(Value::as_str)
+                        .or_else(|| v.get_str("ipv4_cidr")).unwrap_or("");
+                    items.push(obj(vec![
+                        ("name", Value::String(n.into())),
+                        ("role", Value::String(canonical_interface_role(role))),
+                        ("enabled", Value::Bool(v.get_bool("enabled").unwrap_or(true))),
+                        ("cidr", Value::String(cidr.into())),
+                    ]));
+                }
             }
         }
-        return items;
     }
-    for (field, role, cidr) in [("lan_interface", "LAN", "lan_cidr"), ("wan_interface", "WAN", "wan_cidr")] {
-        if let Some(n) = install.get_str(field).filter(|n| !n.is_empty() && crate::policy::validate_interface_name(n).is_ok()) {
-            items.push(obj(vec![("name", Value::String(n.into())), ("role", Value::String(role.into())), ("enabled", Value::Bool(true)), ("cidr", Value::String(install.get_str(cidr).unwrap_or("").into()))]));
-        }
-    }
-    if items.is_empty() {
-        if let Some(zones) = config.get("zones").and_then(Value::as_array) {
-            for z in zones {
-                if let Some(names) = z.get("interfaces").and_then(Value::as_array) {
-                    for n in names.iter().filter_map(Value::as_str).filter(|n| crate::policy::validate_interface_name(n).is_ok()) {
-                        items.push(obj(vec![("name", Value::String(n.into())), ("role", Value::String(z.get_str("name").unwrap_or("OTHER").to_uppercase())), ("enabled", Value::Bool(true)), ("cidr", Value::String(String::new()))]));
+    // Explicit roles override zone and installer data; never infer a role from a NIC name.
+    if let Some(zones) = config.get("zones").and_then(Value::as_array) {
+        for z in zones {
+            if let Some(names) = z.get("interfaces").and_then(Value::as_array) {
+                for n in names.iter().filter_map(Value::as_str).filter(|n| crate::policy::validate_interface_name(n).is_ok()) {
+                    if seen.insert(n.to_string()) {
+                        items.push(obj(vec![("name", Value::String(n.into())), ("role", Value::String(canonical_interface_role(z.get_str("name").unwrap_or("OTHER")))), ("enabled", Value::Bool(true)), ("cidr", Value::String(String::new()))]));
                     }
                 }
+            }
+        }
+    }
+    for (field, role, cidr) in [("lan_interface", "LAN", "lan_cidr"), ("wan_interface", "WAN", "wan_cidr"), ("management_interface", "MGMT", "management_cidr")] {
+        if let Some(n) = install.get_str(field).filter(|n| !n.is_empty() && crate::policy::validate_interface_name(n).is_ok()) {
+            if seen.insert(n.to_string()) {
+                items.push(obj(vec![("name", Value::String(n.into())), ("role", Value::String(role.into())), ("enabled", Value::Bool(true)), ("cidr", Value::String(install.get_str(cidr).unwrap_or("").into()))]));
             }
         }
     }
@@ -171,7 +188,7 @@ pub fn dhcp_interfaces() -> Vec<Value> {
 
 fn allowed_dhcp_interface(interfaces: &[Value], iface: &str) -> bool {
     let mut matches = interfaces.iter().filter(|v| v.get_str("name") == Some(iface)).peekable();
-    matches.peek().is_some() && matches.all(|v| v.get_bool("enabled") == Some(true) && matches!(v.get_str("role"), Some("LAN" | "DMZ" | "MGMT")))
+    matches.peek().is_some() && matches.all(|v| v.get_bool("enabled") == Some(true) && matches!(v.get_str("role"), Some("LAN" | "DMZ" | "MGMT" | "VLAN")))
 }
 
 fn ipv4_network(cidr: &str) -> Option<(u32, u32, u32)> {
@@ -273,9 +290,58 @@ fn validate_dhcp_scope(v: &Value, interfaces: &[Value]) -> Result<(), String> {
     Ok(())
 }
 
+pub fn dhcp_scopes(cfg: &Value) -> Vec<&Value> {
+    match cfg.get("scopes").and_then(Value::as_array) {
+        Some(scopes) => scopes.iter().collect(),
+        None => vec![cfg],
+    }
+}
+
+fn validate_dhcp_scopes(v: &Value, interfaces: &[Value]) -> Result<(), String> {
+    let scopes = dhcp_scopes(v);
+    if v.get("scopes").and_then(Value::as_array).is_none() { return Err("scopes must be an array".into()); }
+    if scopes.len() > 128 { return Err("Too many DHCP scopes".into()); }
+    let mut names = BTreeSet::new();
+    let mut networks: Vec<(u32,u32)> = Vec::new();
+    for scope in scopes {
+        validate_dhcpv4_input(scope)?;
+        if let Some(pxe) = scope.get_str("pxe_filename") {
+            if !pxe.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'.'|b'/'|b'_'|b'-')) { return Err("Invalid PXE filename".into()); }
+        }
+        let name = scope.get_str("interface").unwrap_or("");
+        crate::policy::validate_interface_name(name).map_err(|_| "Invalid DHCP interface")?;
+        if !names.insert(name) { return Err("Each interface must have one DHCP scope".into()); }
+        validate_dhcp_scope(scope, interfaces)?;
+        if scope.get_bool("enabled") != Some(true) { continue; }
+        if scope.get_bool("dns_enabled") == Some(true) && v.get("scopes").is_some() {
+            return Err("Multi-interface DHCP uses the separate DNS Shield resolver; disable the legacy dnsmasq DNS listener before migration".into());
+        }
+        let assigned = interfaces.iter().find(|i| i.get_str("name") == Some(name)).and_then(|i| i.get_str("cidr")).and_then(ipv4_network).ok_or("DHCP requires a configured static IPv4 subnet")?;
+        let (net,bcast,_) = ipv4_network(scope.get_str("subnet").unwrap_or("")).ok_or("Invalid DHCP subnet")?;
+        if networks.iter().any(|(n,b)| net <= *b && *n <= bcast) { return Err("Enabled DHCP scopes must not overlap".into()); }
+        networks.push((net,bcast));
+        let mut macs = BTreeSet::new();
+        let mut ips = BTreeSet::new();
+        if let Some(arr) = scope.get("reservations").and_then(Value::as_array) {
+            for r in arr {
+                let mac = r.get_str("mac").unwrap_or("");
+                let ip = r.get_str("ip").unwrap_or("").parse::<Ipv4Addr>().map(u32::from).map_err(|_| "Invalid DHCP reservation IP")?;
+                let host = r.get_str("hostname").unwrap_or("");
+                if mac.split(':').count()!=6 || !mac.split(':').all(|p| p.len()==2 && p.bytes().all(|b| b.is_ascii_hexdigit())) ||
+                   !macs.insert(mac.to_ascii_lowercase()) || !ips.insert(ip) || ip <= net || ip >= bcast || ip == assigned.2 ||
+                   Some(Ipv4Addr::from(ip).to_string().as_str()) == scope.get_str("gateway") ||
+                   host.len()>253 || !host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+                    return Err("Invalid or conflicting DHCP reservation".into());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn validate_dhcpv4_config(v: &Value) -> Result<(), String> {
-    validate_dhcpv4_input(v)?;
-    validate_dhcp_scope(v, &dhcp_interfaces())
+    if v.get("scopes").is_some() { validate_dhcp_scopes(v, &dhcp_interfaces()) }
+    else { validate_dhcpv4_input(v)?; validate_dhcp_scope(v, &dhcp_interfaces()) }
 }
 
 pub fn validate_dhcpv4_input(v: &Value) -> Result<(), String> {
@@ -313,6 +379,17 @@ pub fn validate_dhcpv4_input(v: &Value) -> Result<(), String> {
 
 pub fn save_dhcpv4(v: &Value) -> Result<Value, String> {
     validate_dhcpv4_config(v)?;
+    if let Some(scopes) = v.get("scopes").and_then(Value::as_array) {
+        // Keep legacy top-level fields for readers but make scopes authoritative.
+        let mut map = scopes.iter().find(|s| s.get_bool("enabled") == Some(true)).or_else(|| scopes.first()).and_then(Value::as_object).cloned().unwrap_or_default();
+        map.insert("enabled".into(), Value::Bool(scopes.iter().any(|s| s.get_bool("enabled") == Some(true))));
+        map.insert("engine".into(), Value::String("dnsmasq".into()));
+        map.insert("scopes".into(), Value::Array(scopes.to_vec()));
+        let saved = Value::Object(map);
+        atomic_write_file(&Path::new(SERVICES_DIR).join("dhcpv4.json"), saved.to_json_string().as_bytes(), Some(0o640)).map_err(|e| e.to_string())?;
+        return Ok(saved);
+    }
+    if load_dhcpv4().get("scopes").is_some() { return Err("Multi-interface DHCP requires the scopes array; legacy write refused".into()); }
     let iface = v.get_str("interface").unwrap_or("").trim();
     if iface.is_empty() || !iface.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')) {
         return Err("Invalid interface name".into());
@@ -374,6 +451,39 @@ pub fn save_dhcpv4(v: &Value) -> Result<Value, String> {
 }
 
 pub fn render_dnsmasq_dhcp(cfg: &Value) -> String {
+    if cfg.get("scopes").is_some() {
+        let mut out = String::from("# Generated by AEGIS Service Manager: per-interface DHCP scopes\nport=0\nbind-interfaces\ndhcp-authoritative\ndhcp-leasefile=/var/lib/misc/dnsmasq.leases\n");
+        for (idx, scope) in dhcp_scopes(cfg).iter().enumerate().filter(|(_, s)| s.get_bool("enabled") == Some(true)) {
+            let iface = scope.get_str("interface").unwrap_or("");
+            let Some((n,b,_)) = ipv4_network(scope.get_str("subnet").unwrap_or("")) else { continue; };
+            let tag = format!("aegis_scope_{idx}");
+            let mask = Ipv4Addr::from(!(n^b));
+            let start = scope.get_str("pool_start").unwrap_or("");
+            let end = scope.get_str("pool_end").unwrap_or("");
+            let lease = scope.get_str("lease_time").filter(|s| !s.is_empty()).unwrap_or("12h");
+            out.push_str(&format!("interface={iface}\ndhcp-range=tag:{iface},set:{tag},{start},{end},{mask},{lease}\n"));
+            for (key,opt) in [("gateway","router"),("dns_servers","dns-server"),("domain","domain-name"),("ntp_server","ntp-server")] {
+                if let Some(value) = scope.get_str(key).filter(|s| !s.is_empty()) {
+                    out.push_str(&format!("dhcp-option=tag:{tag},option:{opt},{value}\n"));
+                }
+            }
+            if let Some(pxe) = scope.get_str("pxe_filename").filter(|s| !s.is_empty()) {
+                let tftp = scope.get_str("tftp_server").unwrap_or("");
+                out.push_str(&format!("dhcp-boot=tag:{tag},{pxe},,{tftp}\n"));
+            }
+            if let Some(mtu) = scope.get_u64("mtu").filter(|m| (576..=9000).contains(m)) { out.push_str(&format!("dhcp-option=tag:{tag},option:mtu,{mtu}\n")); }
+            if let Some(arr) = scope.get("reservations").and_then(Value::as_array) {
+                for r in arr {
+                    let mac = r.get_str("mac").unwrap_or("");
+                    let ip = r.get_str("ip").unwrap_or("");
+                    let host = r.get_str("hostname").unwrap_or("");
+                    if host.is_empty() { out.push_str(&format!("dhcp-host=tag:{iface},{mac},{ip}\n")); }
+                    else { out.push_str(&format!("dhcp-host=tag:{iface},{mac},{host},{ip}\n")); }
+                }
+            }
+        }
+        return out;
+    }
     let iface = cfg.get_str("interface").unwrap_or("");
     let s = cfg.get_str("pool_start").unwrap_or("");
     let e = cfg.get_str("pool_end").unwrap_or("");
@@ -432,6 +542,20 @@ pub fn render_dnsmasq_dhcp(cfg: &Value) -> String {
         }
     }
     out
+}
+
+pub fn dhcp_subnet_matches(scope: &Value, cidr: &str) -> bool {
+    match (ipv4_network(scope.get_str("subnet").unwrap_or("")),ipv4_network(cidr)) {
+        (Some((a,b,_)),Some((c,d,ip))) => a==c && b==d && scope.get_str("pool_start").and_then(|s| s.parse::<Ipv4Addr>().ok()).map(u32::from).zip(scope.get_str("pool_end").and_then(|s| s.parse::<Ipv4Addr>().ok()).map(u32::from)).map(|(start,end)| ip<start || ip>end).unwrap_or(false),
+        _ => false,
+    }
+}
+
+pub fn dhcp_scope_for_ip<'a>(cfg: &'a Value, ip: &str) -> Option<&'a str> {
+    let addr = u32::from(ip.parse::<Ipv4Addr>().ok()?);
+    dhcp_scopes(cfg).into_iter().filter(|s| s.get_bool("enabled") == Some(true)).find(|s| {
+        ipv4_network(s.get_str("subnet").unwrap_or("")).map(|(n,b,_)| n < addr && addr < b).unwrap_or(false)
+    }).and_then(|s| s.get_str("interface"))
 }
 
 pub fn validate_dnsmasq_cfg(cfg_text: &str) -> Value {
@@ -759,6 +883,27 @@ pub fn send_wol(mac_str: &str, broadcast_ip: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn multi_scope_vlan_and_management_roles() {
+        let config = json::parse(r#"{"interface_configs":[{"name":"lan0","role":"LAN","ipv4_addresses":["192.168.10.1/24"]},{"name":"mgmt0","role":"Manager","ipv4_addresses":["192.168.20.1/24"]},{"name":"wan0","role":"WAN","ipv4_addresses":["192.168.40.1/24"]}],"vlans":[{"name":"lan0.30","role":"VLAN","ipv4_cidr":"192.168.30.1/24"}]}"#).unwrap();
+        let interfaces = dhcp_interfaces_from(&config,&Value::Null);
+        assert!(allowed_dhcp_interface(&interfaces,"mgmt0"));
+        assert!(allowed_dhcp_interface(&interfaces,"lan0.30"));
+        assert!(!allowed_dhcp_interface(&interfaces,"wan0"));
+        let cfg = json::parse(r#"{"scopes":[{"enabled":true,"interface":"lan0","subnet":"192.168.10.0/24","pool_start":"192.168.10.100","pool_end":"192.168.10.199","gateway":"192.168.10.1","dns_servers":"192.168.10.1"},{"enabled":true,"interface":"lan0.30","subnet":"192.168.30.0/24","pool_start":"192.168.30.100","pool_end":"192.168.30.199","gateway":"192.168.30.1","dns_servers":"192.168.30.1","reservations":[{"mac":"02:00:00:00:00:01","ip":"192.168.30.50","hostname":"qa"}]}]}"#).unwrap();
+        assert!(validate_dhcp_scopes(&cfg,&interfaces).is_ok());
+        let rendered=render_dnsmasq_dhcp(&cfg);
+        assert!(rendered.contains("dhcp-range=tag:lan0,set:aegis_scope_0,192.168.10.100,192.168.10.199,255.255.255.0,12h"));
+        assert!(rendered.contains("dhcp-option=tag:aegis_scope_1,option:router,192.168.30.1"));
+        assert!(rendered.contains("dhcp-host=tag:lan0.30,02:00:00:00:00:01,qa,192.168.30.50"));
+        assert_eq!(dhcp_scope_for_ip(&cfg,"192.168.30.102"),Some("lan0.30"));
+        let bad=json::parse(&cfg.to_json_string().replace("lan0.30","wan0")).unwrap();
+        assert!(validate_dhcp_scopes(&bad,&interfaces).is_err());
+        let bad=json::parse(&cfg.to_json_string().replace("192.168.30.50","192.168.10.50")).unwrap();
+        assert!(validate_dhcp_scopes(&bad,&interfaces).is_err());
+        let bad=json::parse(&cfg.to_json_string().replace("lan0.30","lan0")).unwrap();
+        assert!(validate_dhcp_scopes(&bad,&interfaces).is_err());
+    }
     #[test]
     fn installer_lan_ens18_and_exact_scope_are_preserved() {
         let install = json::parse(r#"{"lan_interface":"ens18","lan_cidr":"192.168.42.1/24","wan_interface":"ens19","dhcp_enabled":true,"dhcp_start":"192.168.42.80","dhcp_end":"192.168.42.180"}"#).unwrap();

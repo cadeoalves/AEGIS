@@ -56,7 +56,10 @@
     "vw_dhcpv4.ha_part2": "is optional and not installed in this base image. Active lease synchronization requires Kea HA and a dedicated VLAN between VMs 104 and 108.",
     "vw_dhcpv4.preview_title": "Generated Preview (/etc/dnsmasq.d/aegis-dhcp.conf)",
     "vw_dhcpv4.scope_required": "The installer did not preserve the DHCP range. Enter the original range before enabling the service.",
-    "vw_dhcpv4.pending_runtime": "DHCP is configured as enabled, but the Debian service has not been observed running."
+    "vw_dhcpv4.pending_runtime": "DHCP is configured as enabled, but the Debian service has not been observed running.",
+    "vw_dhcpv4.scope_select": "DHCP scope / interface",
+    "vw_dhcpv4.scope_count": "Enabled / configured scopes",
+    "vw_dhcpv4.scope_remove": "Remove selected scope"
   },
   "pt-BR": {
     "vw_dhcpv4.title": "Servidor DHCPv4",
@@ -115,7 +118,10 @@
     "vw_dhcpv4.ha_part2": "é opcional e não está instalado nesta imagem base. A sincronização ativa de leases requer Kea HA e VLAN dedicada entre VMs 104 e 108.",
     "vw_dhcpv4.preview_title": "Preview Gerado (/etc/dnsmasq.d/aegis-dhcp.conf)",
     "vw_dhcpv4.scope_required": "O instalador não preservou a faixa DHCP. Informe a faixa original antes de ativar o serviço.",
-    "vw_dhcpv4.pending_runtime": "O DHCP está configurado como ativo, mas o serviço Debian ainda não foi observado em execução."
+    "vw_dhcpv4.pending_runtime": "O DHCP está configurado como ativo, mas o serviço Debian ainda não foi observado em execução.",
+    "vw_dhcpv4.scope_select": "Pool DHCP / interface",
+    "vw_dhcpv4.scope_count": "Pools ativos / configurados",
+    "vw_dhcpv4.scope_remove": "Remover pool selecionado"
   },
   "pt-PT": {
     "vw_dhcpv4.title": "Servidor DHCPv4",
@@ -174,7 +180,10 @@
     "vw_dhcpv4.ha_part2": "é opcional e não está instalado nesta imagem base. A sincronização ativa de leases requer Kea HA e VLAN dedicada entre VMs 104 e 108.",
     "vw_dhcpv4.preview_title": "Pré-visualização Gerada (/etc/dnsmasq.d/aegis-dhcp.conf)",
     "vw_dhcpv4.scope_required": "O instalador não preservou o intervalo DHCP. Indique o intervalo original antes de ativar o serviço.",
-    "vw_dhcpv4.pending_runtime": "O DHCP está configurado como ativo, mas o serviço Debian ainda não foi observado em execução."
+    "vw_dhcpv4.pending_runtime": "O DHCP está configurado como ativo, mas o serviço Debian ainda não foi observado em execução.",
+    "vw_dhcpv4.scope_select": "Pool DHCP / interface",
+    "vw_dhcpv4.scope_count": "Pools ativos / configurados",
+    "vw_dhcpv4.scope_remove": "Remover pool selecionado"
   },
   "es-ES": {
     "vw_dhcpv4.title": "Servidor DHCPv4",
@@ -233,7 +242,10 @@
     "vw_dhcpv4.ha_part2": "es opcional y no está instalado en esta imagen base. La sincronización activa de leases requiere Kea HA y una VLAN dedicada entre las VMs 104 y 108.",
     "vw_dhcpv4.preview_title": "Vista Previa Generada (/etc/dnsmasq.d/aegis-dhcp.conf)",
     "vw_dhcpv4.scope_required": "El instalador no conservó el rango DHCP. Introduzca el rango original antes de activar el servicio.",
-    "vw_dhcpv4.pending_runtime": "DHCP está configurado como activo, pero no se ha observado el servicio Debian en ejecución."
+    "vw_dhcpv4.pending_runtime": "DHCP está configurado como activo, pero no se ha observado el servicio Debian en ejecución.",
+    "vw_dhcpv4.scope_select": "Ámbito DHCP / interfaz",
+    "vw_dhcpv4.scope_count": "Ámbitos activos / configurados",
+    "vw_dhcpv4.scope_remove": "Eliminar ámbito seleccionado"
   },
   "de-DE": {
     "vw_dhcpv4.title": "DHCPv4-Server",
@@ -292,7 +304,10 @@
     "vw_dhcpv4.ha_part2": "ist optional und in diesem Basis-Image nicht installiert. Aktive Lease-Synchronisation erfordert Kea HA und ein dediziertes VLAN zwischen VM 104 und 108.",
     "vw_dhcpv4.preview_title": "Generierte Vorschau (/etc/dnsmasq.d/aegis-dhcp.conf)",
     "vw_dhcpv4.scope_required": "Der Installer hat den DHCP-Bereich nicht gespeichert. Geben Sie den ursprünglichen Bereich vor der Aktivierung ein.",
-    "vw_dhcpv4.pending_runtime": "DHCP ist als aktiv konfiguriert, der Debian-Dienst wurde aber noch nicht laufend erkannt."
+    "vw_dhcpv4.pending_runtime": "DHCP ist als aktiv konfiguriert, der Debian-Dienst wurde aber noch nicht laufend erkannt.",
+    "vw_dhcpv4.scope_select": "DHCP-Bereich / Schnittstelle",
+    "vw_dhcpv4.scope_count": "Aktive / konfigurierte Bereiche",
+    "vw_dhcpv4.scope_remove": "Ausgewählten Bereich entfernen"
   },
   "fr-FR": {
     "vw_dhcpv4.title": "Serveur DHCPv4",
@@ -351,6 +366,9 @@
     "vw_dhcpv4.ha_part2": "est optionnel et n'est pas installé dans cette image de base. La synchronisation active des baux nécessite Kea HA et un VLAN dédié entre les VM 104 et 108.",
     "vw_dhcpv4.preview_title": "Aperçu généré (/etc/dnsmasq.d/aegis-dhcp.conf)",
     "vw_dhcpv4.scope_required": "Le programme d’installation n’a pas conservé la plage DHCP. Saisissez la plage d’origine avant d’activer le service.",
-    "vw_dhcpv4.pending_runtime": "DHCP est configuré comme actif, mais le service Debian n’a pas encore été observé en cours d’exécution."
+    "vw_dhcpv4.pending_runtime": "DHCP est configuré comme actif, mais le service Debian n’a pas encore été observé en cours d’exécution.",
+    "vw_dhcpv4.scope_select": "Plage DHCP / interface",
+    "vw_dhcpv4.scope_count": "Plages actives / configurées",
+    "vw_dhcpv4.scope_remove": "Supprimer la plage sélectionnée"
   }
 }

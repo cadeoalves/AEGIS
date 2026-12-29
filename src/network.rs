@@ -352,7 +352,7 @@ impl InterfaceConfig {
             enabled: v.get_bool("enabled").unwrap_or(true),
             role: v
                 .get_str("role")
-                .map(|s| s.trim().to_uppercase())
+                .map(crate::services::canonical_interface_role)
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "OTHER".into()),
             ipv4_mode: v

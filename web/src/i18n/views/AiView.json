@@ -90,7 +90,11 @@
     "vw_ai.contain_btn": "Apply Containment",
     "vw_ai.contain_ok": "Containment applied",
     "vw_ai.contain_rollback_btn": "Rollback Containment",
-    "vw_ai.contain_rollback_ok": "Containment rolled back"
+    "vw_ai.contain_rollback_ok": "Containment rolled back",
+    "vw_ai.mode_save_failed": "The server did not confirm the requested AI mode.",
+    "vw_ai.mode_disabled": "Disabled",
+    "vw_ai.mode_monitoring": "Monitoring",
+    "vw_ai.mode_high_security": "High security (approval required)"
   },
   "pt-BR": {
     "vw_ai.title": "AEGIS Intelligence",
@@ -183,7 +187,11 @@
     "vw_ai.contain_btn": "Aplicar Contenção",
     "vw_ai.contain_ok": "Contenção aplicada",
     "vw_ai.contain_rollback_btn": "Reverter Contenção",
-    "vw_ai.contain_rollback_ok": "Contenção revertida"
+    "vw_ai.contain_rollback_ok": "Contenção revertida",
+    "vw_ai.mode_save_failed": "O servidor não confirmou o modo de IA solicitado.",
+    "vw_ai.mode_disabled": "Desativada",
+    "vw_ai.mode_monitoring": "Monitoramento",
+    "vw_ai.mode_high_security": "Alta segurança (aprovação obrigatória)"
   },
   "pt-PT": {
     "vw_ai.title": "AEGIS Intelligence",
@@ -276,7 +284,11 @@
     "vw_ai.contain_btn": "Aplicar Contenção",
     "vw_ai.contain_ok": "Contenção aplicada",
     "vw_ai.contain_rollback_btn": "Reverter Contenção",
-    "vw_ai.contain_rollback_ok": "Contenção revertida"
+    "vw_ai.contain_rollback_ok": "Contenção revertida",
+    "vw_ai.mode_save_failed": "O servidor não confirmou o modo de IA solicitado.",
+    "vw_ai.mode_disabled": "Desativada",
+    "vw_ai.mode_monitoring": "Monitorização",
+    "vw_ai.mode_high_security": "Alta segurança (aprovação obrigatória)"
   },
   "es-ES": {
     "vw_ai.title": "AEGIS Intelligence",
@@ -369,7 +381,11 @@
     "vw_ai.contain_btn": "Aplicar Contención",
     "vw_ai.contain_ok": "Contención aplicada",
     "vw_ai.contain_rollback_btn": "Revertir Contención",
-    "vw_ai.contain_rollback_ok": "Contención revertida"
+    "vw_ai.contain_rollback_ok": "Contención revertida",
+    "vw_ai.mode_save_failed": "El servidor no confirmó el modo de IA solicitado.",
+    "vw_ai.mode_disabled": "Desactivada",
+    "vw_ai.mode_monitoring": "Monitorización",
+    "vw_ai.mode_high_security": "Alta seguridad (requiere aprobación)"
   },
   "de-DE": {
     "vw_ai.title": "AEGIS Intelligence",
@@ -462,7 +478,11 @@
     "vw_ai.contain_btn": "Eindämmung anwenden",
     "vw_ai.contain_ok": "Eindämmung angewendet",
     "vw_ai.contain_rollback_btn": "Eindämmung zurückrollen",
-    "vw_ai.contain_rollback_ok": "Eindämmung zurückgerollt"
+    "vw_ai.contain_rollback_ok": "Eindämmung zurückgerollt",
+    "vw_ai.mode_save_failed": "Der Server hat den angeforderten KI-Modus nicht bestätigt.",
+    "vw_ai.mode_disabled": "Deaktiviert",
+    "vw_ai.mode_monitoring": "Überwachung",
+    "vw_ai.mode_high_security": "Hohe Sicherheit (Genehmigung erforderlich)"
   },
   "fr-FR": {
     "vw_ai.title": "AEGIS Intelligence",
@@ -555,6 +575,10 @@
     "vw_ai.contain_btn": "Appliquer Confinement",
     "vw_ai.contain_ok": "Confinement appliqué",
     "vw_ai.contain_rollback_btn": "Annuler Confinement",
-    "vw_ai.contain_rollback_ok": "Confinement annulé"
+    "vw_ai.contain_rollback_ok": "Confinement annulé",
+    "vw_ai.mode_save_failed": "Le serveur n’a pas confirmé le mode IA demandé.",
+    "vw_ai.mode_disabled": "Désactivée",
+    "vw_ai.mode_monitoring": "Surveillance",
+    "vw_ai.mode_high_security": "Haute sécurité (approbation requise)"
   }
 }

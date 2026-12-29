@@ -575,7 +575,16 @@ fn handle_client(mut stream: UnixStream, state: Arc<Mutex<AgentState>>) {
                 let cfg = aegis::services::load_dhcpv4();
                 let rendered = aegis::services::render_dnsmasq_dhcp(&cfg);
                 let val = match aegis::services::validate_dhcpv4_config(&cfg) {
-                    Ok(()) => aegis::services::validate_dnsmasq_cfg(&rendered),
+                    Ok(()) => {
+                        let live = aegis::network::discover_interfaces();
+                        let invalid = aegis::services::dhcp_scopes(&cfg).into_iter().filter(|s| cfg.get("scopes").is_some() && s.get_bool("enabled")==Some(true)).find(|s| {
+                            let name=s.get_str("interface").unwrap_or("");
+                            !live.iter().any(|i| i.name==name && i.ipv4.iter().any(|cidr| aegis::services::dhcp_subnet_matches(s,cidr)))
+                        });
+                        if let Some(scope)=invalid {
+                            obj(vec![("valid",Value::Bool(false)),("message",Value::String(format!("DHCP interface {} does not have the configured IPv4 subnet in the Linux kernel", scope.get_str("interface").unwrap_or(""))))])
+                        } else { aegis::services::validate_dnsmasq_cfg(&rendered) }
+                    },
                     Err(e) => obj(vec![("valid", Value::Bool(false)), ("message", Value::String(e))]),
                 };
                 let valid = val.get_bool("valid").unwrap_or(false);

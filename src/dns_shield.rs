@@ -446,6 +446,23 @@ pub fn live_stats() -> Value {
     collect_live_stats()
 }
 
+fn parse_unbound_block_action<'a>(p: &[&'a str]) -> Option<(&'a str,String,&'a str)> {
+    if p.len()!=6 || !matches!(p[1],"always_nxdomain"|"always_null") || p[5]!="IN" { return None; }
+    let (client,_) = p[2].rsplit_once('@')?;
+    client.parse::<std::net::IpAddr>().ok()?;
+    let zone=normalize_domain(p[0])?;
+    let domain=normalize_domain(p[3])?;
+    if domain!=zone && !domain.ends_with(&format!(".{zone}")) { return None; }
+    Some((client,domain,p[4]))
+}
+
+#[test]
+fn unbound_local_block_action_only() {
+    assert_eq!(parse_unbound_block_action(&["qa.example.","always_nxdomain","127.0.0.1@43547","ads.qa.example.","A","IN"]),Some(("127.0.0.1","ads.qa.example".into(),"A")));
+    assert!(parse_unbound_block_action(&["qa.example.","static","127.0.0.1@43547","ok.qa.example.","A","IN"]).is_none());
+    assert!(parse_unbound_block_action(&["127.0.0.1","bad.qa.example.","A","IN","NXDOMAIN","0.1","1","47"]).is_none());
+}
+
 pub fn collect_live_stats() -> Value {
     let mut total = 0u64;
     let mut blocked = 0u64;
@@ -509,8 +526,9 @@ pub fn collect_live_stats() -> Value {
             if total > 0 { break; }
         }
     }
+    let mut policy_matches = blocked;
     if Path::new(UNBOUND_SHIELD_CONF).exists() {
-        total=0; blocked=0; cached=0; domains.clear(); blocked_domains.clear(); clients.clear(); recent.clear();
+        total=0; blocked=0; policy_matches=0; cached=0; domains.clear(); blocked_domains.clear(); clients.clear(); recent.clear();
         collector_ok=false;
         if let Ok(o)=Command::new("journalctl").args(["-u","unbound","--no-pager","-n","500","--since","2 minutes ago","-o","short-unix"]).output() {
             collector_ok=o.status.success();
@@ -518,6 +536,14 @@ pub fn collect_live_stats() -> Value {
             for ln in String::from_utf8_lossy(&o.stdout).lines() {
                 let Some(rest)=ln.split("info: ").nth(1) else { continue; };
                 let p:Vec<&str>=rest.split_whitespace().collect();
+                if let Some((client,domain,qtype)) = parse_unbound_block_action(&p) {
+                    if let Some(event) = recent.iter_mut().rev().find(|v| v.get_str("client")==Some(client) && v.get_str("domain")==Some(domain.as_str()) && v.get_str("qtype")==Some(qtype) && v.get_str("event")!=Some("blocked")) {
+                        if let Value::Object(ref mut m) = event { m.insert("event".into(), Value::String("blocked".into())); }
+                        blocked += 1;
+                        *blocked_domains.entry(domain).or_insert(0) += 1;
+                    }
+                    continue;
+                }
                 if p.len()!=4 || p[0].parse::<std::net::IpAddr>().is_err() || p[3]!="IN" {continue;}
                 let Some(domain)=normalize_domain(p[1]) else {continue;};
                 let ts=ln.split_whitespace().next().and_then(|s|s.split('.').next()).and_then(|s|s.parse::<u64>().ok()).unwrap_or(0);
@@ -525,7 +551,7 @@ pub fn collect_live_stats() -> Value {
                 let matched=policy.get_str("decision")==Some("block");
                 total+=1;
                 // Query logs prove a query occurred, not the response; count policy matches separately.
-                if matched {blocked+=1;*blocked_domains.entry(domain.clone()).or_insert(0)+=1;}
+                if matched {policy_matches+=1;}
                 *domains.entry(domain.clone()).or_insert(0)+=1;
                 *clients.entry(p[0].into()).or_insert(0)+=1;
                 recent.push(obj(vec![("timestamp_epoch",Value::Number(ts as f64)),("domain",Value::String(domain)),("client",Value::String(p[0].into())),("qtype",Value::String(p[2].into())),("event",Value::String(if matched {"policy_match"} else {"observed"}.into())),("resolver",Value::String("unbound".into()))]));
@@ -545,18 +571,18 @@ pub fn collect_live_stats() -> Value {
 
     obj(vec![
         ("timestamp_epoch", Value::Number(now_epoch() as f64)),
-        ("counter_semantics", Value::String(if Path::new(UNBOUND_SHIELD_CONF).exists() {"observed queries and policy matches; not response-confirmed" } else {"dnsmasq response logs"}.into())),
+        ("counter_semantics", Value::String(if Path::new(UNBOUND_SHIELD_CONF).exists() {"resolver-local blocking action correlated to query log" } else {"dnsmasq response logs"}.into())),
         ("collector_status", Value::String(if collector_ok { "live".into() } else { "unavailable".into() })),
         ("total_queries", Value::Number(total as f64)),
         ("allowed_queries", Value::Number(total.saturating_sub(blocked) as f64)),
-        ("policy_matches", Value::Number(blocked as f64)),
-        ("blocked_queries", Value::Number(if Path::new(UNBOUND_SHIELD_CONF).exists() {0.0} else {blocked as f64})),
-        ("total_blocked", Value::Number(if Path::new(UNBOUND_SHIELD_CONF).exists() {0.0} else {blocked as f64})),
+        ("policy_matches", Value::Number(policy_matches as f64)),
+        ("blocked_queries", Value::Number(blocked as f64)),
+        ("total_blocked", Value::Number(blocked as f64)),
         ("cached_queries", Value::Number(cached as f64)),
         ("cache_hits", Value::Number(cached as f64)),
         ("unique_clients", Value::Number(clients.len() as f64)),
         ("unique_domains", Value::Number(domains.len() as f64)),
-        ("block_percent", Value::Number(if Path::new(UNBOUND_SHIELD_CONF).exists() {0.0} else {blk_pct})),
+        ("block_percent", Value::Number(blk_pct)),
         ("cache_hit_percent", Value::Number(hit_pct)),
         ("top_domains", Value::Array(top(domains))),
         ("top_blocked", Value::Array(top(blocked_domains))),

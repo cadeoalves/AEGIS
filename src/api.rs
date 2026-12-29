@@ -3426,6 +3426,7 @@ fn route_api(
             }
             let backend = crate::network::detect_network_backend();
             let discovered = discover_interfaces();
+            let assigned_roles = crate::services::dhcp_interfaces();
             let mut merged = Vec::new();
             for d in discovered {
                 let mut m = d.to_json().as_object().cloned().unwrap_or_default();
@@ -3449,7 +3450,7 @@ fn route_api(
                     m.insert("description".into(), Value::String(cfg.description.clone()));
                     m.insert("reconciliation_state".into(), Value::String(state.into()));
                 } else {
-                    let imported_role = if d.name == "lo" { "LOOPBACK" } else if d.ipv4.iter().any(|a| a.starts_with("10.120.1.")) { "MGMT" } else { "OTHER" };
+                    let imported_role = if d.name == "lo" { "LOOPBACK" } else { assigned_roles.iter().find(|v| v.get_str("name") == Some(d.name.as_str())).and_then(|v| v.get_str("role")).unwrap_or("OTHER") };
                     m.insert("role".into(), Value::String(imported_role.into()));
                     m.insert("display_name".into(), Value::String(d.name.clone()));
                     m.insert("description".into(), Value::String("Imported from Linux kernel".into()));
@@ -4726,10 +4727,13 @@ fn route_api(
                 .get_str("provider")
                 .and_then(AiProvider::parse)
                 .unwrap_or(st.ai_config.provider);
-            let mode = b
-                .get_str("mode")
-                .and_then(AiMode::parse)
-                .unwrap_or(st.ai_config.mode);
+            let mode = match b.get("mode") {
+                None => st.ai_config.mode,
+                Some(v) => match v.as_str().and_then(AiMode::parse) {
+                    Some(mode) => mode,
+                    None => return ("400 Bad Request",obj(vec![("error",Value::String("Invalid AI operational mode".into()))])),
+                },
+            };
             let endpoint = b
                 .get_str("endpoint")
                 .unwrap_or(&st.ai_config.endpoint)
@@ -6022,8 +6026,12 @@ fn route_api(
             let observed = crate::asce::collect_dhcp_runtime();
             let rendered = crate::services::render_dnsmasq_dhcp(&v);
             let obs_leases = observed.get("leases").cloned().unwrap_or(Value::Array(Vec::new()));
+            let applied = observed.get_str("config_file").filter(|p| !p.is_empty())
+                .and_then(|p| std::fs::read_to_string(p).ok()).map(|s| s==rendered).unwrap_or(false)
+                && observed.get_bool("running")==v.get_bool("enabled");
             if let Value::Object(ref mut m) = v {
                 m.insert("leases".into(), obs_leases);
+                m.insert("configuration_applied".into(), Value::Bool(applied));
                 m.insert("interfaces".into(), Value::Array(crate::services::dhcp_interfaces()));
                 m.insert("observed".into(), observed);
                 m.insert("rendered_preview".into(), Value::String(rendered));

@@ -112,6 +112,7 @@ pub fn collect_neighbors() -> Vec<Value> {
 
 pub fn collect_interfaces() -> Vec<Value> {
     let net_cfgs = parse_systemd_network_configs();
+    let assigned_roles = crate::services::dhcp_interfaces();
     let routes = collect_routes();
     let default_gw = routes.iter().find(|r| r.get_str("dst") == Some("default"));
     let wan_if = default_gw.and_then(|r| r.get_str("dev")).unwrap_or("").to_string();
@@ -142,31 +143,8 @@ pub fn collect_interfaces() -> Vec<Value> {
         let stats = it.get("stats64").or_else(|| it.get("stats"));
         let rx = stats.and_then(|s| s.get("rx"));
         let tx = stats.and_then(|s| s.get("tx"));
-        let dhcp_if = fs::read_to_string("/etc/dnsmasq.d/aegis-lab-lan.conf")
-            .ok()
-            .and_then(|s| s.lines().find_map(|ln| ln.trim().strip_prefix("interface=").map(|x| x.trim().to_string())))
-            .unwrap_or_default();
-        let mgmt_ip = fs::read_to_string("/etc/nginx/sites-enabled/aegis.conf")
-            .ok()
-            .and_then(|s| {
-                s.lines().find_map(|ln| {
-                    let t = ln.trim();
-                    if t.starts_with("listen ") && !t.contains("127.0.0.1") && t.contains(":443") {
-                        t.strip_prefix("listen ")?.split(':').next().map(|ip| ip.trim().to_string())
-                    } else { None }
-                })
-            })
-            .unwrap_or_default();
-        let has_mgmt_ip = !mgmt_ip.is_empty() && ipv4s.iter().any(|v| v.as_str().map(|x| x.starts_with(&mgmt_ip)).unwrap_or(false));
-        let role = if ifname == wan_if {
-            "WAN"
-        } else if has_mgmt_ip {
-            "MGMT"
-        } else if !dhcp_if.is_empty() && ifname == dhcp_if {
-            "LAN_LAB"
-        } else {
-            "OTHER"
-        };
+        let role = assigned_roles.iter().find(|v| v.get_str("name") == Some(ifname.as_str()))
+            .and_then(|v| v.get_str("role")).unwrap_or(if ifname == wan_if { "WAN" } else { "OTHER" });
         let cfg = net_cfgs.get(&ifname).cloned().unwrap_or(Value::Null);
         let speed = read_trimmed(&format!("/sys/class/net/{ifname}/speed"))
             .and_then(|s| s.parse::<i64>().ok())
@@ -216,6 +194,7 @@ pub fn collect_dhcp_runtime() -> Value {
     let mut reservations = Vec::new();
     let mut except_ifs = Vec::new();
     let mut sha = String::new();
+    let mut runtime_scopes: Vec<Value> = Vec::new();
 
     let lab = Path::new("/etc/systemd/system/aegis-lab-dnsmasq.service").exists();
     let unit = if lab { "aegis-lab-dnsmasq" } else { "dnsmasq" };
@@ -238,7 +217,15 @@ pub fn collect_dhcp_runtime() -> Value {
                         "server" => upstreams.push(Value::String(val.into())),
                         "dhcp-range" => {
                             let parts: Vec<&str> = val.split(',').collect();
-                            if parts.len() >= 3 && parts[0].parse::<std::net::Ipv4Addr>().is_ok() && parts[1].parse::<std::net::Ipv4Addr>().is_ok() {
+                            if parts.len() >= 6 && parts[0].starts_with("tag:") && parts[1].starts_with("set:aegis_scope_") {
+                                runtime_scopes.push(obj(vec![
+                                    ("interface", Value::String(parts[0][4..].into())),
+                                    ("pool_start", Value::String(parts[2].into())),
+                                    ("pool_end", Value::String(parts[3].into())),
+                                    ("netmask", Value::String(parts[4].into())),
+                                    ("lease_time", Value::String(parts[5].into())),
+                                ]));
+                            } else if parts.len() >= 3 && parts[0].parse::<std::net::Ipv4Addr>().is_ok() && parts[1].parse::<std::net::Ipv4Addr>().is_ok() {
                                 pool_start = parts[0].into();
                                 pool_end = parts[1].into();
                                 if parts[2].parse::<std::net::Ipv4Addr>().is_ok() {
@@ -294,6 +281,15 @@ pub fn collect_dhcp_runtime() -> Value {
                 .to_string();
             let is_reserved = reservations.iter().any(|r| r.get_str("mac") == Some(mac.as_str()));
             let rem = if exp == 0 { 0 } else { exp.saturating_sub(now) };
+            let lease_iface = if runtime_scopes.is_empty() { interface.clone() } else {
+                runtime_scopes.iter().find(|scope| {
+                    let parse = |s: &str| s.parse::<std::net::Ipv4Addr>().ok().map(u32::from);
+                    match (parse(&ip),parse(scope.get_str("pool_start").unwrap_or("")),parse(scope.get_str("netmask").unwrap_or(""))) {
+                        (Some(a),Some(b),Some(m)) => a & m == b & m,
+                        _ => false,
+                    }
+                }).and_then(|s| s.get_str("interface")).unwrap_or("").to_string()
+            };
             leases.push(obj(vec![
                 ("expires_epoch", Value::Number(exp as f64)),
                 ("remaining_secs", Value::Number(rem as f64)),
@@ -302,7 +298,7 @@ pub fn collect_dhcp_runtime() -> Value {
                 ("ip", Value::String(ip)),
                 ("hostname", Value::String(host)),
                 ("client_id", Value::String(cid)),
-                ("interface", Value::String(interface.clone())),
+                ("interface", Value::String(lease_iface)),
                 ("neighbor_state", Value::String(neigh_state.clone())),
                 ("online_observed", Value::Bool(neigh_state == "REACHABLE")),
                 ("reserved", Value::Bool(is_reserved)),
@@ -331,9 +327,10 @@ pub fn collect_dhcp_runtime() -> Value {
         ("engine", Value::String("dnsmasq".into())),
         ("service_unit", Value::String(format!("{unit}.service"))),
         ("service_state", Value::String(svc_state.clone())),
-        ("running", Value::Bool(svc_state == "active" && !interface.is_empty() && !pool_start.is_empty() && !pool_end.is_empty())),
+        ("running", Value::Bool(svc_state == "active" && (!runtime_scopes.is_empty() || (!interface.is_empty() && !pool_start.is_empty() && !pool_end.is_empty())))),
         ("config_file", Value::String(cfg_path)),
         ("config_sha256", Value::String(sha)),
+        ("scopes", Value::Array(runtime_scopes)),
         ("interface", Value::String(interface)),
         ("except_interfaces", Value::Array(except_ifs)),
         ("listen_address", Value::String(listen_addr)),

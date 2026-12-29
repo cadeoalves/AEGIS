@@ -66,7 +66,12 @@ async function load() {
 
 async function saveProvider() {
   try {
-    await api('/api/v1/ai/config', 'POST', { ...form })
+    const saved = await api('/api/v1/ai/config', 'POST', { ...form })
+    if (saved.mode !== form.mode) {
+      await load()
+      notify(t('vw_ai.mode_save_failed'), 'err')
+      return
+    }
     notify(t('vw_ai.provider_saved'), 'ok')
     await load()
   } catch (e: any) { notify(e.message, 'err') }
@@ -193,9 +198,12 @@ onMounted(load)
         </div>
         <div class="field"><label>{{ t('vw_ai.mode_label') }}</label>
           <select v-model="form.mode" class="select">
+            <option value="disabled">{{ t('vw_ai.mode_disabled') }}</option>
+            <option value="monitoring">{{ t('vw_ai.mode_monitoring') }}</option>
             <option value="advisory">{{ t('vw_ai.mode_advisory') }}</option>
             <option value="assisted">{{ t('vw_ai.mode_assisted') }}</option>
-            <option value="autonomous">{{ t('vw_ai.mode_autonomous') }}</option>
+            <option value="explicit_autonomous">{{ t('vw_ai.mode_autonomous') }}</option>
+            <option value="high_security">{{ t('vw_ai.mode_high_security') }}</option>
           </select>
         </div>
         <div class="field"><label>{{ t('vw_ai.endpoint_label') }}</label><input v-model="form.endpoint" class="input mono" :placeholder="t('vw_ai.endpoint_placeholder')" /></div>

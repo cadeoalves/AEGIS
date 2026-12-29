@@ -70,7 +70,7 @@ impl AiMode {
             "monitoring" => Some(AiMode::Monitoring),
             "advisory" => Some(AiMode::Advisory),
             "assisted" | "assisted_defense" => Some(AiMode::Assisted),
-            "explicit_autonomous" | "automatic_defense" | "automatic" => Some(AiMode::ExplicitAutonomous),
+            "explicit_autonomous" | "autonomous" | "automatic_defense" | "automatic" => Some(AiMode::ExplicitAutonomous),
             "high_security" => Some(AiMode::HighSecurity),
             _ => None,
         }
@@ -884,6 +884,12 @@ mod tests {
         assert_eq!(res.get_str("source"), Some("local_advisory"));
     }
 
+    #[test]
+    fn legacy_frontend_autonomous_alias_maps_to_canonical_mode() {
+        assert_eq!(AiMode::parse("autonomous"),Some(AiMode::ExplicitAutonomous));
+        assert_eq!(AiMode::parse("explicit_autonomous"),Some(AiMode::ExplicitAutonomous));
+        assert!(AiMode::parse("unknown-mode").is_none());
+    }
     #[test]
     fn all_six_ai_modes_enforce_authorization_boundaries() {
         for mode in ["disabled", "monitoring", "advisory", "assisted", "explicit_autonomous", "high_security"] {
