@@ -1,10 +1,9 @@
-# AEGIS v1.0.1-rc.4 — experimental prerelease
+# AEGIS v1.0.1-rc.5 — experimental DNS Shield
 
-For authorized laboratory testing only; not production-certified.
-
-- Local AEGIS Intelligence analyzes native Unbound query observations, with bounded temporary containment in explicitly autonomous modes.
-- Persistent AI mode, administrator allowlist precedence, protected infrastructure exclusions, audit evidence and resolver configuration validation.
-- Real ad/tracking seed domains, native DNS policy application, Content Shield profile application and updated DNS Shield UI.
-- Removes the internal laboratory latency widget; includes network/DHCP and installer source fixes from the preceding installer candidates.
-- AGP update only; no new ISO is included. External model-based DNS decisions, comprehensive feed synchronization and full appliance end-to-end testing remain pending.
-- Stable channel remains unchanged. Existing appliances retain their configured AI mode; enable autonomous mode explicitly through AEGIS Intelligence if desired.
+- Managed DNS blocklist synchronization, native Unbound enforcement and last-good retention.
+- Adult category automatically selects a dedicated adult feed when enabled, independent of AI advisory/autonomous mode.
+- General-purpose HaGeZi Multi Pro enabled by default/migrated for the existing advertising/tracking policy; editable list controls, status, counts and timestamps.
+- Built-in sources only, bounded downloads over verified HTTPS, no redirects or arbitrary URL input. Removed obsolete URLhaus hostfile endpoint (HTTP 410).
+- Actual isolated Debian/Unbound test: 241,904 general feed entries and 218,013 adult entries loaded; DNS A/AAAA adult source NXDOMAIN, general source NXDOMAIN, positive local answer, disabled adult rules removed.
+- Adult filtering remains an administrator-selected category. Client must use AEGIS DNS; browser DoH or other external DNS can bypass this protection. Counts refer to loaded list entries, not confirmed blocked client queries.
+- 132 Rust tests passed; six-locale frontend build and typecheck passed. Full installed-appliance validation remains pending. AGP-only experimental update; no new ISO or stable promotion.

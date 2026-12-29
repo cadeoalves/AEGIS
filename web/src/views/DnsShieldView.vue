@@ -135,10 +135,13 @@ onMounted(load)
     </div>
 
     <div v-else-if="tab === 'sources' && data" class="card">
-      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>{{ t('vw_dnss.col_source') }}</th><th>{{ t('vw_dnss.col_format') }}</th><th>{{ t('vw_dnss.col_license') }}</th><th>{{ t('vw_dnss.col_url') }}</th><th>{{ t('vw_dnss.col_active') }}</th></tr></thead><tbody>
+      <p class="muted mb-2">{{ t('vw_dnss.feed_help') }}</p>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>{{ t('vw_dnss.col_source') }}</th><th>{{ t('vw_dnss.col_format') }}</th><th>{{ t('vw_dnss.col_license') }}</th><th>{{ t('vw_dnss.feed_domains') }}</th><th>{{ t('vw_dnss.feed_sync') }}</th><th>{{ t('vw_dnss.col_active') }}</th></tr></thead><tbody>
         <tr v-for="s in data.config.sources" :key="s.id">
-          <td><strong>{{ s.name }}</strong></td><td>{{ s.format }}</td><td>{{ s.license }}</td><td class="mono" style="font-size:11px">{{ s.url }}</td>
-          <td><StatusPill :label="s.enabled ? 'ON' : 'OFF'" :tone="s.enabled ? 'ok' : 'muted'" /></td>
+          <td><strong>{{ s.name }}</strong><div class="mono muted" style="font-size:11px;overflow-wrap:anywhere">{{ s.url }}</div></td><td>{{ s.format }}</td><td>{{ s.license }}</td>
+          <td>{{ fmtLocaleNumber(s.last_count ?? 0) }}</td>
+          <td><StatusPill :label="s.state || 'pending'" :tone="s.state === 'cached' ? 'ok' : s.state === 'error' || s.state === 'stale' ? 'warn' : 'muted'" /><div v-if="s.last_success">{{ new Date(s.last_success * 1000).toLocaleString() }}</div><small v-if="s.error">{{ s.error }}</small></td>
+          <td><button class="btn btn-sm" :class="(s.managed_by_category ? data.config.categories.adult : s.enabled) ? 'btn-primary' : 'btn-sec'" @click="s.managed_by_category ? toggleCat('adult') : s.enabled = !s.enabled">{{ (s.managed_by_category ? data.config.categories.adult : s.enabled) ? 'ON' : 'OFF' }}</button></td>
         </tr>
       </tbody></table></div>
     </div>

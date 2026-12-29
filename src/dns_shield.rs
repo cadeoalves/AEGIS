@@ -77,12 +77,8 @@ pub fn default_config() -> Value {
         ("categories", Value::Object(cats)),
         ("allowlist", Value::Array(vec![Value::String("fw.aegis.lab".into()), Value::String("debian.org".into()), Value::String("github.com".into()), Value::String("githubusercontent.com".into()), Value::String("githubassets.com".into())])),
         ("blocklist", Value::Array(Vec::new())),
-        ("sources", Value::Array(vec![
-            obj(vec![("id", Value::String("hagezi".into())), ("name", Value::String("HaGeZi Multi Pro (compatible)".into())), ("url", Value::String("https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/pro.txt".into())), ("format", Value::String("plain".into())), ("license", Value::String("GPL-3.0".into())), ("enabled", Value::Bool(false)), ("last_count", Value::Number(0.0))]),
-            obj(vec![("id", Value::String("oisd".into())), ("name", Value::String("OISD Big (compatible)".into())), ("url", Value::String("https://big.oisd.nl/domainswild".into())), ("format", Value::String("plain".into())), ("license", Value::String("See upstream".into())), ("enabled", Value::Bool(false)), ("last_count", Value::Number(0.0))]),
-            obj(vec![("id", Value::String("stevenblack".into())), ("name", Value::String("StevenBlack Hosts".into())), ("url", Value::String("https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts".into())), ("format", Value::String("hosts".into())), ("license", Value::String("MIT".into())), ("enabled", Value::Bool(false)), ("last_count", Value::Number(0.0))]),
-            obj(vec![("id", Value::String("urlhaus".into())), ("name", Value::String("abuse.ch URLhaus Hostfile".into())), ("url", Value::String("https://urlhaus.abuse.ch/downloads/hostfile/".into())), ("format", Value::String("hosts".into())), ("license", Value::String("CC0".into())), ("enabled", Value::Bool(false)), ("last_count", Value::Number(0.0))]),
-        ])),
+        ("source_policy_version", Value::Number(1.0)),
+        ("sources", Value::Array(source_catalog())),
         ("updated_epoch", Value::Number(now_epoch() as f64)),
     ])
 }
@@ -103,11 +99,135 @@ pub fn native_unbound() -> bool {
         || Path::new(UNBOUND_SHIELD_CONF).exists()
 }
 
+// Only fixed, reviewed HTTPS URLs are fetched. Never trust a client-supplied URL.
+const SOURCES: &[(&str,&str,&str,&str,&str)] = &[
+    ("hagezi","HaGeZi Multi Pro","https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/pro.txt","plain","GPL-3.0"),
+    ("oisd","OISD Big","https://big.oisd.nl/domainswild","plain","See upstream"),
+    ("stevenblack","StevenBlack Hosts","https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts","hosts","MIT"),
+    ("adult","Adult category (ShadowWhisperer)","https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Adult","plain","Unlicense"),
+];
+const MAX_FEED_BYTES:usize=16*1024*1024;
+const MAX_FEED_DOMAINS:usize=350_000;
+pub fn source_catalog()->Vec<Value> {
+    SOURCES.iter().map(|(id,name,url,format,license)|obj(vec![("id",Value::String((*id).into())),("name",Value::String((*name).into())),("url",Value::String((*url).into())),("format",Value::String((*format).into())),("license",Value::String((*license).into())),("enabled",Value::Bool(*id=="hagezi")),("managed_by_category",Value::Bool(*id=="adult"))])).collect()
+}
+fn category_on(cfg:&Value,cat:&str)->bool {cfg.get("categories").and_then(|v|v.get_bool(cat)).unwrap_or(false)}
+fn selected(cfg:&Value,id:&str)->bool {
+    if !cfg.get_bool("enabled").unwrap_or(true){return false;}
+    if id=="adult" {return category_on(cfg,"adult");}
+    cfg.get("sources").and_then(Value::as_array).and_then(|a|a.iter().find(|x|x.get_str("id")==Some(id))).and_then(|s|s.get_bool("enabled")).unwrap_or(false)
+}
+fn source_config(cfg:&Value)->Value {
+    let mut m=cfg.as_object().cloned().unwrap_or_default();
+    let mut catalog=source_catalog();
+    let old=cfg.get("sources").and_then(Value::as_array).unwrap_or(&[]);
+    let migrate=cfg.get_u64("source_policy_version").unwrap_or(0)==0;
+    for s in &mut catalog {
+        let id=s.get_str("id").unwrap_or("").to_string();
+        let enabled=if id=="adult" {category_on(cfg,"adult")} else if id=="hagezi" && migrate && (category_on(cfg,"ads")||category_on(cfg,"tracking")) {true} else {old.iter().find(|x|x.get_str("id")==Some(id.as_str())).and_then(|x|x.get_bool("enabled")).unwrap_or(id=="hagezi")};
+        if let Value::Object(o)=s {o.insert("enabled".into(),Value::Bool(enabled));}
+    }
+    m.insert("source_policy_version".into(),Value::Number(1.0));
+    m.insert("sources".into(),Value::Array(catalog));
+    Value::Object(m)
+}
 pub fn load_config() -> Value {
-    fs::read_to_string(CFG_FILE)
-        .ok()
-        .and_then(|s| parse(&s).ok())
-        .unwrap_or_else(default_config)
+    let cfg=fs::read_to_string(CFG_FILE).ok().and_then(|s|parse(&s).ok()).unwrap_or_else(default_config);
+    source_config(&cfg)
+}
+fn feed_path(id:&str)->std::path::PathBuf {Path::new(DNS_SHIELD_DIR).join(format!("feed-{id}.domains"))}
+fn feed_status_path(id:&str)->std::path::PathBuf {Path::new(DNS_SHIELD_DIR).join(format!("feed-{id}.status.json"))}
+fn read_feed_status(id:&str)->Value {fs::read_to_string(feed_status_path(id)).ok().and_then(|s|parse(&s).ok()).unwrap_or(Value::Null)}
+fn publish_feed(path:&Path,bytes:&[u8])->Result<(),String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let tmp=path.with_extension(format!("{}.{}.tmp",std::process::id(),now_epoch()));
+    let mut f=fs::OpenOptions::new().create_new(true).write(true).mode(0o640).open(&tmp).map_err(|e|e.to_string())?;
+    let result=(||{f.write_all(bytes)?;f.sync_all()?;fs::rename(&tmp,path)})();
+    if result.is_err(){let _=fs::remove_file(tmp);}
+    result.map_err(|e|e.to_string())
+}
+fn protected_feed_domain(d:&str)->bool {
+    !d.contains('.') || ["local","lan","localhost","internal","home.arpa","in-addr.arpa","ip6.arpa","debian.org","github.com","githubusercontent.com","githubassets.com","cdn.jsdelivr.net","oids.nl","oisd.nl","aegis.local","aegis.lab","inmg.com.br"].iter().any(|r|domain_matches(d,r))
+}
+fn parse_feed(raw:&str)->Result<Vec<String>,String> {
+    let entries=parse_filter_list_lines(raw,MAX_FEED_DOMAINS+1);
+    if entries.len()>MAX_FEED_DOMAINS{return Err("Feed exceeds bounded domain count; previous list retained".into());}
+    let clean:Vec<_>=entries.into_iter().filter(|d|!protected_feed_domain(d)).collect();
+    if clean.len()<100{return Err("Feed empty or incomplete; previous list retained".into());}
+    Ok(clean)
+}
+/// Fetch only built-in domains, without redirects or proxy configuration. Bounded
+/// transfer and no user-controlled URL; last good cache remains on any failure.
+pub fn refresh_enabled_feeds(cfg:&Value,force:bool)->Value {
+    let _=fs::create_dir_all(DNS_SHIELD_DIR);
+    let mut results=Vec::new();
+    for (id,_,url,_,_) in SOURCES {
+        if !selected(cfg,id){continue;}
+        let previous=read_feed_status(id);
+        let last=previous.get_u64("last_attempt").unwrap_or(0);
+        let success=previous.get_u64("last_success").unwrap_or(0);
+        let now=now_epoch();
+        if !force && ((success>0 && now.saturating_sub(success)<86400 && feed_path(id).is_file()) || (last>0 && now.saturating_sub(last)<300)) {continue;}
+        let result=(||->Result<usize,String>{
+            let output=Command::new("curl").args(["--disable","--fail","--silent","--show-error","--proto","=https","--noproxy","*","--connect-timeout","8","--max-time","25","--max-filesize","16777216",url]).output().map_err(|e|e.to_string())?;
+            if !output.status.success(){return Err(format!("Feed HTTP/transport failure (curl exit {:?})",output.status.code()));}
+            if output.stdout.len()>MAX_FEED_BYTES{return Err("Feed byte limit exceeded".into());}
+            let raw=std::str::from_utf8(&output.stdout).map_err(|_|"Feed invalid UTF-8".to_string())?;
+            let domains=parse_feed(raw)?;
+            publish_feed(&feed_path(id),domains.join("\n").as_bytes())?;
+            Ok(domains.len())
+        })();
+        let status=match result {
+            Ok(n)=>obj(vec![("last_attempt",Value::Number(now as f64)),("last_success",Value::Number(now as f64)),("last_count",Value::Number(n as f64)),("state",Value::String("cached".into()))]),
+            Err(e)=>obj(vec![("last_attempt",Value::Number(now as f64)),("last_success",Value::Number(success as f64)),("last_count",Value::Number(previous.get_u64("last_count").unwrap_or(0) as f64)),("state",Value::String(if feed_path(id).is_file() {"stale"} else {"error"}.into())),("error",Value::String(e))]),
+        };
+        let _=publish_feed(&feed_status_path(id),status.to_json_string().as_bytes());
+        results.push(obj(vec![("id",Value::String((*id).into())),("status",status)]));
+    }
+    Value::Array(results)
+}
+type FeedSet=std::sync::Arc<BTreeSet<String>>;
+fn feed_domains(id:&str)->FeedSet {
+    use std::sync::{Mutex,OnceLock};
+    type Cache=BTreeMap<String,(Option<std::time::SystemTime>,u64,FeedSet)>;
+    static CACHE:OnceLock<Mutex<Cache>>=OnceLock::new();
+    let path=feed_path(id);
+    let meta=fs::metadata(&path).ok().filter(|m|m.is_file()&&m.len()<=MAX_FEED_BYTES as u64);
+    let stamp=meta.as_ref().and_then(|m|m.modified().ok());
+    let len=meta.as_ref().map(|m|m.len()).unwrap_or(0);
+    let mut cache=CACHE.get_or_init(||Mutex::new(BTreeMap::new())).lock().unwrap_or_else(|e|e.into_inner());
+    if let Some((t,n,values))=cache.get(id){if *t==stamp && *n==len{return values.clone();}}
+    let set=std::sync::Arc::new(if meta.is_some(){fs::read_to_string(&path).ok().map(|s|s.lines().take(MAX_FEED_DOMAINS).filter_map(normalize_domain).filter(|d|!protected_feed_domain(d)).collect()).unwrap_or_default()}else{BTreeSet::new()});
+    cache.insert(id.into(),(stamp,len,set.clone())); set
+}
+fn domain_in_set<'a>(d:&'a str,set:&BTreeSet<String>)->Option<&'a str> {
+    let mut part=d;
+    loop {if set.contains(part){return Some(part);} if let Some((_,tail))=part.split_once('.') {part=tail;} else{return None;}}
+}
+fn configured_feed_match(cfg:&Value,d:&str)->Option<(String,String)> {
+    for (id,_,_,_,_) in SOURCES {
+        if selected(cfg,id) {if let Some(rule)=domain_in_set(d,&feed_domains(id)){return Some(((*id).into(),rule.into()));}}
+    }
+    None
+}
+fn append_feed_domains(cfg:&Value,set:&mut BTreeSet<String>) {
+    for (id,_,_,_,_) in SOURCES {if selected(cfg,id){set.extend(feed_domains(id).iter().cloned());}}
+}
+fn sources_with_status(cfg:&Value)->Value {
+    let mut sources=cfg.get("sources").and_then(Value::as_array).map(|a|a.to_vec()).unwrap_or_default();
+    for source in &mut sources {
+        let id=source.get_str("id").unwrap_or("").to_owned();
+        let status=read_feed_status(&id);
+        let count=if selected(cfg,&id){feed_domains(&id).len()}else{0};
+        if let Value::Object(m)=source {
+            m.insert("last_count".into(),Value::Number(count as f64));
+            m.insert("state".into(),Value::String(if !selected(cfg,&id){"disabled"}else if count==0{status.get_str("state").unwrap_or("pending")}else{status.get_str("state").unwrap_or("cached")}.into()));
+            m.insert("last_success".into(),Value::Number(status.get_u64("last_success").unwrap_or(0) as f64));
+            if let Some(e)=status.get_str("error"){m.insert("error".into(),Value::String(e.into()));}
+        }
+    }
+    Value::Array(sources)
 }
 
 pub fn save_config(cfg: &Value) -> Result<Value, String> {
@@ -125,7 +245,7 @@ pub fn save_config(cfg: &Value) -> Result<Value, String> {
         }
     }
     m.insert("updated_epoch".into(), Value::Number(now_epoch() as f64));
-    let out = Value::Object(m);
+    let out = source_config(&Value::Object(m));
     atomic_write_file(Path::new(CFG_FILE), out.to_json_string().as_bytes(), Some(0o640))
         .map_err(|e| e.to_string())?;
     Ok(out)
@@ -242,6 +362,9 @@ pub fn evaluate_domain(cfg: &Value, raw_domain: &str) -> Value {
             }
         }
     }
+    if let Some((id,rule))=configured_feed_match(cfg,&dom) {
+        return obj(vec![("domain",Value::String(dom)),("decision",Value::String("block".into())),("layer",Value::String("DNS Shield".into())),("matched_rule",Value::String(rule)),("category",Value::String(if id=="adult" {"adult".into()}else{"feed".into()})),("source",Value::String(id)),("response",Value::String(cfg.get_str("response_mode").unwrap_or("nxdomain").into())),("reason",Value::String("Matched synchronized DNS feed".into()))]);
+    }
     obj(vec![("domain", Value::String(dom)), ("decision", Value::String("allow".into())), ("layer", Value::String("DNS Shield".into())), ("category", Value::String("none".into())), ("reason", Value::String("No blocking rule matched".into()))])
 }
 
@@ -265,6 +388,7 @@ pub fn render_unbound_shield_conf(cfg: &Value) -> String {
             }
         }
     }
+    append_feed_domains(cfg,&mut block);
     let kind=if cfg.get_str("response_mode")==Some("zero_ip") {"always_null"} else {"always_nxdomain"};
     for d in block.iter().filter(|d| !allow.iter().any(|a|domain_matches(d,a))) {
         out.push_str(&format!("  local-zone: \"{d}.\" {kind}\n"));
@@ -301,6 +425,7 @@ pub fn render_dnsmasq_shield_conf(cfg: &Value) -> String {
             }
         }
     }
+    append_feed_domains(cfg,&mut blocked);
     let mut out = String::from("# Generated by AEGIS DNS Shield (managed — do not edit manually)\n");
     for dom in &blocked {
         if allow_set.iter().any(|a| domain_matches(dom, a)) { continue; }
@@ -498,7 +623,9 @@ pub fn with_ai_rules(cfg:&Value, state:&Value)->Value {
 }
 
 pub fn overview_json() -> Value {
-    let cfg = load_config();
+    let mut cfg = load_config();
+    let status=sources_with_status(&cfg);
+    if let Value::Object(m)=&mut cfg {m.insert("sources".into(),status);}
     let cats: Vec<Value> = CATEGORIES.iter().map(|(id, name, desc)| {
         let on = cfg.get("categories").and_then(|m| m.get_bool(id)).unwrap_or(false);
         obj(vec![
@@ -506,7 +633,7 @@ pub fn overview_json() -> Value {
             ("name", Value::String((*name).into())),
             ("description", Value::String((*desc).into())),
             ("enabled", Value::Bool(on)),
-            ("seed_count", Value::Number(category_seed_domains(id).len() as f64)),
+            ("seed_count", Value::Number((category_seed_domains(id).len()+if *id=="adult" && on {feed_domains("adult").len()}else{0}) as f64)),
         ])
     }).collect();
     obj(vec![
@@ -526,6 +653,31 @@ pub fn overview_json() -> Value {
 mod tests {
     use super::*;
 
+    #[test]
+    fn feed_category_selection_and_fixed_url() {
+        let mut cfg=default_config();
+        assert!(!selected(&cfg,"adult"));
+        if let Value::Object(ref mut m)=cfg {
+            if let Some(Value::Object(cats))=m.get_mut("categories"){cats.insert("adult".into(),Value::Bool(true));}
+            m.insert("sources".into(),Value::Array(vec![obj(vec![("id",Value::String("hagezi".into())),("enabled",Value::Bool(true)),("url",Value::String("https://127.0.0.1/secret".into()))])]));
+        }
+        let cfg=source_config(&cfg);
+        assert!(selected(&cfg,"adult"));
+        let sources=cfg.get("sources").unwrap().as_array().unwrap();
+        assert!(sources.iter().any(|x|x.get_str("id")==Some("hagezi") && x.get_str("url")==Some(SOURCES[0].2)));
+        assert!(!sources.iter().any(|x|x.get_str("url")==Some("https://127.0.0.1/secret")));
+    }
+    #[test]
+    fn feed_parser_rejects_truncated_and_protects_infrastructure() {
+        assert!(parse_feed("a.example\n").is_err());
+        let mut input=(0..100).map(|i|format!("example-{i}.invalid")).collect::<Vec<_>>().join("\n");
+        input.push_str("\nraw.githubusercontent.com\n*.github.com\ninternal.local\n");
+        let domains=parse_feed(&input).unwrap();
+        assert_eq!(domains.len(),100);
+        let set=domains.into_iter().collect::<BTreeSet<_>>();
+        assert_eq!(domain_in_set("sub.example-99.invalid",&set),Some("example-99.invalid"));
+        assert_eq!(domain_in_set("not-example-99.invalid",&set),None);
+    }
     #[test]
     fn autonomous_dns_enforces_mode_expiry_and_exceptions() {
         use crate::ai::AiMode;

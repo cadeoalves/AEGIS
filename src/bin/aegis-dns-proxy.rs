@@ -201,6 +201,14 @@ fn write_stats(path: &PathBuf, engine: &DnsIntelEngine, upstream_errors: u64, pk
 }
 
 fn main() -> std::io::Result<()> {
+    if env::args().nth(1).as_deref()==Some("--refresh-shield-feeds") {
+        println!("{}",aegis::dns_shield::refresh_enabled_feeds(&aegis::dns_shield::load_config(),true).to_json_string());
+        return Ok(());
+    }
+    if env::args().nth(1).as_deref()==Some("--render-active-shield") {
+        print!("{}",aegis::dns_shield::render_unbound_shield_conf(&aegis::dns_shield::load_config()));
+        return Ok(());
+    }
     if env::args().nth(1).as_deref()==Some("--render-unbound-shield") {
         print!("{}",aegis::dns_shield::render_unbound_shield_conf(&aegis::dns_shield::default_config()));
         return Ok(());

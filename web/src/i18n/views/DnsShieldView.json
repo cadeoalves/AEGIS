@@ -51,7 +51,10 @@
     "vw_dnss.ai_evidence": "Evidence",
     "vw_dnss.ai_expiration": "Expires",
     "vw_dnss.policy_matches": "Policy matches",
-    "vw_dnss.policy_not_confirmed": "Query matches; responses not confirmed"
+    "vw_dnss.policy_not_confirmed": "Query matches; responses not confirmed",
+    "vw_dnss.feed_help": "Enabled lists synchronize automatically; save and apply, then refresh to see cached domain counts. Adult filtering follows its category policy.",
+    "vw_dnss.feed_domains": "Loaded domains",
+    "vw_dnss.feed_sync": "Last synchronization"
   },
   "pt-BR": {
     "vw_dnss.subtitle": "Proteção do resolvedor nativo gerenciada pela AEGIS Intelligence",
@@ -105,7 +108,10 @@
     "vw_dnss.ai_evidence": "Evidências",
     "vw_dnss.ai_expiration": "Expira",
     "vw_dnss.policy_matches": "Consultas que correspondem à política",
-    "vw_dnss.policy_not_confirmed": "Correspondências; respostas não confirmadas"
+    "vw_dnss.policy_not_confirmed": "Correspondências; respostas não confirmadas",
+    "vw_dnss.feed_help": "As listas habilitadas sincronizam automaticamente; salve e aplique, depois atualize para ver a quantidade de domínios carregados. O filtro adulto segue a política da categoria.",
+    "vw_dnss.feed_domains": "Domínios carregados",
+    "vw_dnss.feed_sync": "Última sincronização"
   },
   "pt-PT": {
     "vw_dnss.subtitle": "Proteção do resolvedor nativo gerida pela AEGIS Intelligence",
@@ -159,7 +165,10 @@
     "vw_dnss.ai_evidence": "Evidências",
     "vw_dnss.ai_expiration": "Expira",
     "vw_dnss.policy_matches": "Consultas que correspondem à política",
-    "vw_dnss.policy_not_confirmed": "Correspondências; respostas não confirmadas"
+    "vw_dnss.policy_not_confirmed": "Correspondências; respostas não confirmadas",
+    "vw_dnss.feed_help": "As listas ativadas sincronizam automaticamente; guarde e aplique, depois atualize para ver o número de domínios carregados. O filtro adulto segue a política da categoria.",
+    "vw_dnss.feed_domains": "Domínios carregados",
+    "vw_dnss.feed_sync": "Última sincronização"
   },
   "es-ES": {
     "vw_dnss.subtitle": "Protección del resolvedor nativo gestionada por AEGIS Intelligence",
@@ -213,7 +222,10 @@
     "vw_dnss.ai_evidence": "Evidencias",
     "vw_dnss.ai_expiration": "Caduca",
     "vw_dnss.policy_matches": "Coincidencias de política",
-    "vw_dnss.policy_not_confirmed": "Coincidencias; respuestas no confirmadas"
+    "vw_dnss.policy_not_confirmed": "Coincidencias; respuestas no confirmadas",
+    "vw_dnss.feed_help": "Las listas activadas se sincronizan automáticamente; guarda y aplica, luego actualiza para ver los dominios cargados. El filtro adulto sigue la política de categoría.",
+    "vw_dnss.feed_domains": "Dominios cargados",
+    "vw_dnss.feed_sync": "Última sincronización"
   },
   "de-DE": {
     "vw_dnss.subtitle": "Nativer DNS-Schutz durch AEGIS Intelligence",
@@ -267,7 +279,10 @@
     "vw_dnss.ai_evidence": "Nachweise",
     "vw_dnss.ai_expiration": "Läuft ab",
     "vw_dnss.policy_matches": "Richtlinientreffer",
-    "vw_dnss.policy_not_confirmed": "Treffer; Antworten nicht bestätigt"
+    "vw_dnss.policy_not_confirmed": "Treffer; Antworten nicht bestätigt",
+    "vw_dnss.feed_help": "Aktivierte Listen werden automatisch synchronisiert. Speichern und anwenden, dann aktualisieren, um die geladenen Domains anzuzeigen. Der Erwachsenenfilter folgt der Kategorie.",
+    "vw_dnss.feed_domains": "Geladene Domains",
+    "vw_dnss.feed_sync": "Letzte Synchronisierung"
   },
   "fr-FR": {
     "vw_dnss.subtitle": "Protection du résolveur natif gérée par AEGIS Intelligence",
@@ -321,6 +336,9 @@
     "vw_dnss.ai_evidence": "Éléments probants",
     "vw_dnss.ai_expiration": "Expiration",
     "vw_dnss.policy_matches": "Correspondances de politique",
-    "vw_dnss.policy_not_confirmed": "Correspondances ; réponses non confirmées"
+    "vw_dnss.policy_not_confirmed": "Correspondances ; réponses non confirmées",
+    "vw_dnss.feed_help": "Les listes activées se synchronisent automatiquement ; enregistrez et appliquez, puis actualisez pour voir les domaines chargés. Le filtre adulte suit la catégorie.",
+    "vw_dnss.feed_domains": "Domaines chargés",
+    "vw_dnss.feed_sync": "Dernière synchronisation"
   }
 }

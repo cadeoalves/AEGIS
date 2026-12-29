@@ -2179,6 +2179,16 @@ fn main() -> std::io::Result<()> {
         }
     });
 
+    if apply_enabled {
+        thread::spawn(move || loop {
+            let cfg=aegis::dns_shield::load_config();
+            if aegis::dns_shield::native_unbound() {
+                let _=aegis::dns_shield::refresh_enabled_feeds(&cfg,false);
+            }
+            thread::sleep(Duration::from_secs(30));
+        });
+    }
+
     // Local intelligence runs independently of the web UI and external providers.
     // The global AI mode gates all temporary DNS containment.
     if apply_enabled {
