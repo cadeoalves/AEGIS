@@ -1,17 +1,17 @@
 {
-  "version": "1.0.1-rc.5",
-  "latest_version": "1.0.1-rc.5",
+  "version": "1.0.1-rc.6",
+  "latest_version": "1.0.1-rc.6",
   "channel": "beta",
   "architecture": "amd64",
-  "published_at": 1798570125,
-  "expires_at": 1801162125,
-  "commit": "21118df",
+  "published_at": 1798571307,
+  "expires_at": 1801163307,
+  "commit": "50317c7",
   "minimum_version": "0.6.0",
   "requires_reboot": false,
-  "manifest_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.1-rc.5/manifest.json",
-  "signature_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.1-rc.5/manifest.sig",
-  "download_url": "https://github.com/cadeoalves/AEGIS/releases/download/v1.0.1-rc.5/AEGIS-1.0.1-rc.5-amd64.agp",
-  "release_notes": "# AEGIS v1.0.1-rc.5 \u2014 experimental DNS Shield\n\n- Managed DNS blocklist synchronization, native Unbound enforcement and last-good retention.\n- Adult category automatically selects a dedicated adult feed when enabled, independent of AI advisory/autonomous mode.\n- General-purpose HaGeZi Multi Pro enabled by default/migrated for the existing advertising/tracking policy; editable list controls, status, counts and timestamps.\n- Built-in sources only, bounded downloads over verified HTTPS, no redirects or arbitrary URL input. Removed obsolete URLhaus hostfile endpoint (HTTP 410).\n- Actual isolated Debian/Unbound test: 241,904 general feed entries and 218,013 adult entries loaded; DNS A/AAAA adult source NXDOMAIN, general source NXDOMAIN, positive local answer, disabled adult rules removed.\n- Adult filtering remains an administrator-selected category. Client must use AEGIS DNS; browser DoH or other external DNS can bypass this protection. Counts refer to loaded list entries, not confirmed blocked client queries.\n- 132 Rust tests passed; six-locale frontend build and typecheck passed. Full installed-appliance validation remains pending. AGP-only experimental update; no new ISO or stable promotion.\n",
-  "manifest_sig_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.1-rc.5/manifest.sig",
-  "sha256": "fd2621eb469b0e62d520ef4967c301fb8faf1ed931d4e5d49c6a106305e36e11"
+  "manifest_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.1-rc.6/manifest.json",
+  "signature_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.1-rc.6/manifest.sig",
+  "download_url": "https://github.com/cadeoalves/AEGIS/releases/download/v1.0.1-rc.6/AEGIS-1.0.1-rc.6-amd64.agp",
+  "release_notes": "# AEGIS 1.0.1-rc.6 \u2014 experimental network and DHCP update\n\n- Network role observations use configured network assignments rather than hardcoded lab names and IP prefixes. Manager/Management normalize to MGMT.\n- Independent DHCPv4 scope per assigned LAN, management, DMZ or VLAN interface. Existing single scope is retained when migrating. Scoped router, DNS, NTP, reservations and lease duration; reject overlapping ranges and WAN scopes. Apply through the privileged agent, validating kernel subnet and dnsmasq configuration before restarting the service.\n- DNS Shield resolver-local block events are counted only when correlated with an observed Unbound query; ordinary upstream NXDOMAIN is not counted as a policy block.\n- AI mode selection uses the canonical explicit_autonomous identifier and reports invalid modes, rather than silently retaining advisory.\n- Rust tests: 135 passed, zero failures; frontend typecheck and six-locale build passed.\n- Real dnsmasq isolated Debian test: two veth links with separate client network namespaces, DHCP exchange returned 192.168.10.148 with gateway/DNS 192.168.10.1 and reserved 192.168.30.50 with gateway/DNS 192.168.30.1. Syntax passed; verified DHCPACK and leases. Standalone daemon test using the generated configuration format, not a full appliance/browser or physical VLAN acceptance.\n- Production appliance and stable channel have not been changed. Legacy dnsmasq DNS listener requires explicit migration to the separate resolver before enabling multi-scope DHCP.\n",
+  "manifest_sig_url": "https://raw.githubusercontent.com/cadeoalves/AEGIS/main/releases/1.0.1-rc.6/manifest.sig",
+  "sha256": "4836c02fdf79a3741b979900750129996ac7d54787fae4befb07d3eed42a8b8d"
 }
