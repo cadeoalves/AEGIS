@@ -29,6 +29,34 @@ impl AiProvider {
         }
     }
 
+    pub fn default_endpoint(self) -> &'static str {
+        match self {
+            Self::OpenAi => "https://api.openai.com",
+            Self::Anthropic => "https://api.anthropic.com",
+            Self::Gemini => "https://generativelanguage.googleapis.com",
+            Self::Ollama => "http://127.0.0.1:11434",
+            Self::Disabled | Self::OpenAiCompatible => "",
+        }
+    }
+
+    pub fn fixed_endpoint(self) -> bool {
+        matches!(self, Self::OpenAi | Self::Anthropic | Self::Gemini | Self::Disabled)
+    }
+
+    pub fn needs_key(self) -> bool {
+        matches!(self, Self::OpenAi | Self::Anthropic | Self::Gemini | Self::OpenAiCompatible)
+    }
+
+    pub fn catalog() -> Value {
+        Value::Array([Self::Disabled, Self::OpenAi, Self::Anthropic, Self::Gemini, Self::Ollama, Self::OpenAiCompatible]
+            .into_iter().map(|p| obj(vec![
+                ("id", Value::String(p.as_str().into())),
+                ("endpoint", Value::String(p.default_endpoint().into())),
+                ("fixed_endpoint", Value::Bool(p.fixed_endpoint())),
+                ("needs_key", Value::Bool(p.needs_key())),
+            ])).collect())
+    }
+
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "disabled" => Some(AiProvider::Disabled),
@@ -160,8 +188,8 @@ impl Default for AiConfig {
         Self {
             provider: AiProvider::Disabled,
             mode: AiMode::Advisory,
-            endpoint: "http://127.0.0.1:11434".into(),
-            model: "llama3.1:8b".into(),
+            endpoint: String::new(),
+            model: String::new(),
             timeout_secs: 15,
             max_tokens: 512,
             token_budget_daily: 100_000,
@@ -182,6 +210,84 @@ impl Default for AiConfig {
 }
 
 impl AiConfig {
+    /// Resolve drafts server-side. Named cloud providers always use their own
+    /// HTTPS origin; a stale local endpoint cannot receive the cloud credential.
+    pub fn provider_patch(&self, patch: &Value) -> Result<Self, String> {
+        let mut next = self.clone();
+        let provider = match patch.get("provider") {
+            Some(v) => v.as_str().and_then(AiProvider::parse).ok_or("Invalid AI provider")?,
+            None => self.provider,
+        };
+        let changed = provider != self.provider;
+        next.provider = provider;
+        next.endpoint = if provider.fixed_endpoint() {
+            provider.default_endpoint().into()
+        } else {
+            let default = if changed { provider.default_endpoint() } else { &self.endpoint };
+            normalize_provider_base(patch.get_str("endpoint").unwrap_or(default), provider)
+        };
+        next.allow_private_endpoint = !provider.fixed_endpoint() &&
+            patch.get_bool("allow_private_endpoint").unwrap_or(!changed && self.allow_private_endpoint);
+        validate_endpoint_url(&next.endpoint, provider, next.allow_private_endpoint)?;
+        let same_target = self.same_target(&next);
+        next.model = if provider == AiProvider::Disabled { String::new() } else {
+            patch.get_str("model").unwrap_or(if same_target { &self.model } else { "" }).trim().to_string()
+        };
+        if provider==AiProvider::Gemini && !next.model.is_empty() {
+            next.model=next.model.trim_start_matches("models/").to_string();
+            if !next.model.bytes().all(|b|b.is_ascii_alphanumeric() || matches!(b,b'-'|b'_'|b'.')) {return Err("Invalid Gemini model identifier".into());}
+        }
+        if next.model.len()>200 || next.model.chars().any(|c| c.is_control() || c.is_whitespace() || c=='"' || c=='\\') {
+            return Err("Invalid model identifier".into());
+        }
+        if let Some(t)=patch.get_u64("timeout_secs"){next.timeout_secs=t.clamp(2,60);}
+        if let Some(t)=patch.get_u64("max_tokens"){next.max_tokens=t.clamp(64,4096) as u32;}
+        if let Some(t)=patch.get_u64("token_budget_daily"){next.token_budget_daily=t.clamp(1000,10_000_000);}
+        if let Some(t)=patch.get("temperature").and_then(Value::as_f64){next.temperature=t.clamp(0.0,2.0);}
+        if let Some(v)=patch.get_bool("fallback_local"){next.fallback_local=v;}
+        if let Some(v)=patch.get_str("secondary_provider").and_then(AiProvider::parse){next.secondary_provider=v;}
+        if let Some(v)=patch.get_str("secondary_endpoint"){next.secondary_endpoint=v.into();}
+        if let Some(v)=patch.get_str("secondary_model"){next.secondary_model=v.into();}
+        if !same_target || next.model != self.model {next.available=false;next.last_error.clear();}
+        next.has_api_key=false;
+        Ok(next)
+    }
+
+    pub fn same_target(&self, other: &Self) -> bool {
+        self.provider==other.provider && normalize_provider_base(&self.endpoint,self.provider)==normalize_provider_base(&other.endpoint,other.provider)
+    }
+
+    /// The persisted record is deliberately in the 0600 secrets store, not
+    /// in configuration exports. Old unscoped keys cannot migrate safely.
+    pub fn credentials_record(&self, key: Option<&str>) -> Value {
+        let fields=self.to_public_json();
+        let mut m=std::collections::BTreeMap::new();
+        for f in ["provider","endpoint","model","timeout_secs","max_tokens","temperature","token_budget_daily","fallback_local","allow_private_endpoint","secondary_provider","secondary_endpoint","secondary_model"] {
+            if let Some(v)=fields.get(f){m.insert(f.into(),v.clone());}
+        }
+        if self.provider.needs_key() {
+            if let Some(k)=key{m.insert("api_key".into(),Value::String(k.into()));}
+        }
+        Value::Object(m)
+    }
+
+    pub fn scoped_key(&self, record: &Value) -> Option<String> {
+        if !self.provider.needs_key() || record.get_str("provider")!=Some(self.provider.as_str()) ||
+            record.get_str("endpoint")!=Some(self.endpoint.as_str()) {return None;}
+        record.get_str("api_key").filter(|s|!s.is_empty()).map(str::to_string)
+    }
+
+    pub fn draft_key(&self, record:&Value, patch:&Value) -> Result<Option<String>,String> {
+        if !self.provider.needs_key(){return Ok(None);}
+        if let Some(key)=patch.get_str("api_key").map(str::trim).filter(|s|!s.is_empty()) {
+            if key.len()>4096 || key.chars().any(|c| c.is_control() || c.is_whitespace() || c=='"' || c=='\\') {
+                return Err("Invalid API key format".into());
+            }
+            return Ok(Some(key.into()));
+        }
+        Ok(self.scoped_key(record))
+    }
+
     pub fn record_call(&mut self, provider: &str, model: &str, latency_ms: u64, ok: bool, detail: &str, est_tokens: u64) {
         self.last_latency_ms = latency_ms;
         self.available = ok;
@@ -204,6 +310,7 @@ impl AiConfig {
     pub fn to_public_json(&self) -> Value {
         obj(vec![
             ("provider", Value::String(self.provider.as_str().into())),
+            ("provider_catalog", AiProvider::catalog()),
             ("mode", Value::String(self.mode.as_str().into())),
             ("authorization_boundaries", self.mode.authorization_boundaries()),
             (
@@ -279,7 +386,7 @@ pub fn validate_endpoint_url(
     if provider == AiProvider::Disabled {
         return Ok(());
     }
-    if url.len() > 256 || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    if url.len() > 256 || url.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\\' | '?' | '#')) {
         return Err("invalid endpoint URL characters or length".into());
     }
     let (scheme, rest) = url
@@ -405,10 +512,7 @@ fn sanitize_error_text(raw: &str, secret: Option<&str>) -> String {
             s = s.replace(sec, "[REDACTED]");
         }
     }
-    if s.len() > 240 {
-        s.truncate(240);
-        s.push_str("...");
-    }
+    if s.chars().count()>240 {s=s.chars().take(240).collect::<String>()+"...";}
     s
 }
 
@@ -490,7 +594,7 @@ fn curl_request_with_secret(
             }
             return Err(last_err);
         }
-        if code >= 400 || code == 0 {
+        if !(200..300).contains(&code) {
             let detail = json::parse(&body)
                 .ok()
                 .and_then(|v| {
@@ -609,38 +713,36 @@ pub fn discover_models(cfg: &AiConfig, api_key: Option<&str>) -> Result<Value, S
         }
         AiProvider::Gemini => {
             let key = api_key.ok_or("API key not configured")?;
-            let url = format!("{base}/v1beta/models");
-            let (raw, lat) = curl_request_with_secret(
-                &url,
-                &[("x-goog-api-key", key.to_string())],
-                None,
-                cfg.timeout_secs,
-                Some(key),
-            )?;
-            if let Ok(v) = json::parse(&raw) {
-                if let Some(arr) = v.get("models").and_then(|x| x.as_array()) {
-                    for m in arr {
-                        let raw_name = m.get_str("name").unwrap_or("");
-                        let id = raw_name.trim_start_matches("models/");
-                        if id.is_empty() { continue; }
-                        let methods: Vec<String> = m
-                            .get("supportedGenerationMethods")
-                            .and_then(|x| x.as_array())
-                            .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
-                            .unwrap_or_default();
-                        let supports_text = methods.is_empty() || methods.iter().any(|x| x == "generateContent");
-                        if !supports_text { continue; }
-                        let disp = m.get_str("displayName").unwrap_or(id);
-                        models.push(obj(vec![
-                            ("id", Value::String(id.into())),
-                            ("display_name", Value::String(disp.into())),
-                            ("supports_text_generation", Value::Bool(true)),
-                            ("capabilities", Value::Array(methods.into_iter().map(Value::String).collect())),
-                        ]));
-                    }
+            let mut next=String::new();
+            let mut seen=std::collections::BTreeSet::new();
+            let mut latency=0;
+            // Keep pagination bounded, and do not accept arbitrary next-page URLs.
+            for page in 0..10 {
+                let url=if next.is_empty(){format!("{base}/v1beta/models")}else{
+                    let token=next.bytes().map(|b|if b.is_ascii_alphanumeric() || matches!(b,b'-'|b'_'|b'.'|b'~'){(b as char).to_string()}else{format!("%{b:02X}")}).collect::<String>();
+                    format!("{base}/v1beta/models?pageToken={token}")
+                };
+                let (raw,lat)=curl_request_with_secret(&url,&[("x-goog-api-key",key.to_string())],None,cfg.timeout_secs,Some(key))?;
+                latency+=lat;
+                let v=json::parse(&raw).map_err(|_|"Invalid Gemini models response")?;
+                let arr=v.get("models").and_then(Value::as_array).ok_or("Gemini models response missing models")?;
+                for m in arr {
+                    let id=m.get_str("name").unwrap_or("").trim_start_matches("models/");
+                    let methods:Vec<String>=m.get("supportedGenerationMethods").and_then(Value::as_array)
+                        .map(|a|a.iter().filter_map(|x|x.as_str().map(String::from)).collect()).unwrap_or_default();
+                    if id.is_empty() || !methods.iter().any(|x|x=="generateContent") || !seen.insert(id.to_string()){continue;}
+                    models.push(obj(vec![
+                        ("id",Value::String(id.into())),
+                        ("display_name",Value::String(m.get_str("displayName").unwrap_or(id).into())),
+                        ("supports_text_generation",Value::Bool(true)),
+                        ("capabilities",Value::Array(methods.into_iter().map(Value::String).collect())),
+                    ]));
                 }
+                next=v.get_str("nextPageToken").unwrap_or("").to_string();
+                if next.is_empty(){break;}
+                if next.len()>4096 || page==9{return Err("Gemini models pagination limit reached".into());}
             }
-            lat
+            latency
         }
         AiProvider::Disabled => 0,
     };
@@ -902,6 +1004,32 @@ mod tests {
         assert!(AiMode::protected_targets().contains(&"management_interfaces"));
         assert!(AiMode::protected_targets().contains(&"cluster_peers"));
         assert!(AiMode::protected_targets().contains(&"witness_nodes"));
+    }
+
+    #[test]
+    fn provider_selection_and_key_scope_are_persistent_and_isolated() {
+        let local=AiConfig::default().provider_patch(&obj(vec![
+            ("provider",Value::String("ollama".into())),
+            ("model",Value::String("llama3.1:8b".into())),
+        ])).unwrap();
+        assert_eq!(local.endpoint,"http://127.0.0.1:11434");
+        let g=local.provider_patch(&obj(vec![("provider",Value::String("gemini".into())),("endpoint",Value::String(local.endpoint.clone()))])).unwrap();
+        assert_eq!(g.endpoint,"https://generativelanguage.googleapis.com");
+        assert!(g.model.is_empty());
+        assert!(!g.allow_private_endpoint);
+        let rec=g.credentials_record(Some("test-only-key"));
+        assert_eq!(g.scoped_key(&rec).as_deref(),Some("test-only-key"));
+        assert!(!g.to_public_json().to_json_string().contains("test-only-key"));
+        let g2=AiConfig::default().provider_patch(&rec).unwrap();
+        assert_eq!(g2.scoped_key(&rec).as_deref(),Some("test-only-key"));
+        let o=g.provider_patch(&obj(vec![("provider",Value::String("openai".into()))])).unwrap();
+        assert_eq!(o.endpoint,"https://api.openai.com");
+        assert!(o.scoped_key(&rec).is_none());
+        let custom=g.provider_patch(&obj(vec![("provider",Value::String("openai_compatible".into())),("endpoint",Value::String("https://example.com/v1".into()))])).unwrap();
+        assert!(custom.scoped_key(&rec).is_none());
+        assert!(g.draft_key(&Value::Null,&obj(vec![("api_key",Value::String("new-test-key".into()))])).unwrap().is_some());
+        assert!(g.draft_key(&Value::Null,&obj(vec![])).unwrap().is_none());
+        assert!(g.draft_key(&Value::Null,&obj(vec![("api_key",Value::String("bad\nkey".into()))])).is_err());
     }
 
     #[test]

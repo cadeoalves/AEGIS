@@ -429,7 +429,7 @@ onUnmounted(() => {
         <AiView v-else-if="activeId === 'ai'" />
         <ReportsView v-else-if="activeId === 'reports'" />
         <TelemetryView v-else-if="activeId === 'telemetry'" />
-        <HyperLayerView v-else-if="activeId === 'hyperlayer'" />
+        <HyperLayerView v-else-if="activeId === 'hyperlayer'" @navigate="navigate" />
         <CommandCenterView v-else-if="activeId === 'command-center'" />
         <FirewallView v-else-if="activeId === 'firewall'" />
         <ApiExplorerView v-else-if="activeId === 'api-explorer'" />

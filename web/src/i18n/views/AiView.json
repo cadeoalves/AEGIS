@@ -94,7 +94,9 @@
     "vw_ai.mode_save_failed": "The server did not confirm the requested AI mode.",
     "vw_ai.mode_disabled": "Disabled",
     "vw_ai.mode_monitoring": "Monitoring",
-    "vw_ai.mode_high_security": "High security (approval required)"
+    "vw_ai.mode_high_security": "High security (approval required)",
+    "vw_ai.discovering": "Fetching models…",
+    "vw_ai.choose_model": "Select a model"
   },
   "pt-BR": {
     "vw_ai.title": "AEGIS Intelligence",
@@ -191,7 +193,9 @@
     "vw_ai.mode_save_failed": "O servidor não confirmou o modo de IA solicitado.",
     "vw_ai.mode_disabled": "Desativada",
     "vw_ai.mode_monitoring": "Monitoramento",
-    "vw_ai.mode_high_security": "Alta segurança (aprovação obrigatória)"
+    "vw_ai.mode_high_security": "Alta segurança (aprovação obrigatória)",
+    "vw_ai.discovering": "Buscando modelos…",
+    "vw_ai.choose_model": "Selecione um modelo"
   },
   "pt-PT": {
     "vw_ai.title": "AEGIS Intelligence",
@@ -288,7 +292,9 @@
     "vw_ai.mode_save_failed": "O servidor não confirmou o modo de IA solicitado.",
     "vw_ai.mode_disabled": "Desativada",
     "vw_ai.mode_monitoring": "Monitorização",
-    "vw_ai.mode_high_security": "Alta segurança (aprovação obrigatória)"
+    "vw_ai.mode_high_security": "Alta segurança (aprovação obrigatória)",
+    "vw_ai.discovering": "A obter modelos…",
+    "vw_ai.choose_model": "Selecione um modelo"
   },
   "es-ES": {
     "vw_ai.title": "AEGIS Intelligence",
@@ -385,7 +391,9 @@
     "vw_ai.mode_save_failed": "El servidor no confirmó el modo de IA solicitado.",
     "vw_ai.mode_disabled": "Desactivada",
     "vw_ai.mode_monitoring": "Monitorización",
-    "vw_ai.mode_high_security": "Alta seguridad (requiere aprobación)"
+    "vw_ai.mode_high_security": "Alta seguridad (requiere aprobación)",
+    "vw_ai.discovering": "Obteniendo modelos…",
+    "vw_ai.choose_model": "Seleccione un modelo"
   },
   "de-DE": {
     "vw_ai.title": "AEGIS Intelligence",
@@ -482,7 +490,9 @@
     "vw_ai.mode_save_failed": "Der Server hat den angeforderten KI-Modus nicht bestätigt.",
     "vw_ai.mode_disabled": "Deaktiviert",
     "vw_ai.mode_monitoring": "Überwachung",
-    "vw_ai.mode_high_security": "Hohe Sicherheit (Genehmigung erforderlich)"
+    "vw_ai.mode_high_security": "Hohe Sicherheit (Genehmigung erforderlich)",
+    "vw_ai.discovering": "Modelle werden geladen…",
+    "vw_ai.choose_model": "Modell auswählen"
   },
   "fr-FR": {
     "vw_ai.title": "AEGIS Intelligence",
@@ -579,6 +589,8 @@
     "vw_ai.mode_save_failed": "Le serveur n’a pas confirmé le mode IA demandé.",
     "vw_ai.mode_disabled": "Désactivée",
     "vw_ai.mode_monitoring": "Surveillance",
-    "vw_ai.mode_high_security": "Haute sécurité (approbation requise)"
+    "vw_ai.mode_high_security": "Haute sécurité (approbation requise)",
+    "vw_ai.discovering": "Recherche des modèles…",
+    "vw_ai.choose_model": "Sélectionnez un modèle"
   }
 }

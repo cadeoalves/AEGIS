@@ -103,7 +103,20 @@ fn apply_service_file_transactional(
         }
     }
     if should_run {
-        let out = std::process::Command::new("systemctl").args(["restart", unit]).output();
+        // Policy-only updates must not discard the recursive cache each time a
+        // temporary AI rule is added or expires. Listener changes still restart.
+        let keep_cache = unit == "unbound"
+            && target == std::path::Path::new(aegis::dns_shield::UNBOUND_SHIELD_CONF)
+            && std::process::Command::new("unbound-control").arg("status").output()
+                .map(|o|o.status.success()).unwrap_or(false);
+        let activate = || {
+            if keep_cache {
+                std::process::Command::new("unbound-control").arg("reload_keep_cache").output()
+            } else {
+                std::process::Command::new("systemctl").args(["restart", unit]).output()
+            }
+        };
+        let out = activate();
         match out {
             Ok(o) if o.status.success() => {
                 let st = std::process::Command::new("systemctl").args(["is-active", unit]).output()
@@ -119,14 +132,14 @@ fn apply_service_file_transactional(
                     ]))
                 } else {
                     if had_prev { let _ = fs::copy(backup_path, target); } else { let _ = fs::remove_file(target); }
-                    let _ = std::process::Command::new("systemctl").args(["restart", unit]).output();
+                    let _ = activate();
                     Err(format!("service {unit} did not reach active state (got '{st}'); rolled back"))
                 }
             }
             Ok(o) => {
                 let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
                 if had_prev { let _ = fs::copy(backup_path, target); } else { let _ = fs::remove_file(target); }
-                let _ = std::process::Command::new("systemctl").args(["restart", unit]).output();
+                let _ = activate();
                 Err(format!("systemctl restart {unit} failed ({err}); rolled back previous config"))
             }
             Err(e) => {
@@ -188,7 +201,8 @@ fn apply_native_dns_policy(cfg:&Value)->Result<Value,String> {
     }
     if fs::read_to_string(target).ok().as_deref()!=Some(rendered.as_str()) ||
         !std::process::Command::new("systemctl").args(["is-active","--quiet","unbound"]).status().map(|s|s.success()).unwrap_or(false) {
-        sync_dns_guard(&[],false)?;
+        // Preserve the existing redirect while a policy is being updated.
+        // On a failed reload the transactional helper restores the previous config.
         apply_service_file_transactional(target,backup,&backup.join("aegis-unbound-shield.conf.prev"),rendered.as_bytes(),"unbound",true)?;
         changed=true;
     }
@@ -200,7 +214,7 @@ fn apply_native_dns_policy(cfg:&Value)->Result<Value,String> {
     }}
     let verified=redirect&&!lans.is_empty()&&healthy.len()==lans.len();
     sync_dns_guard(&healthy,redirect)?;
-    let result=obj(vec![("status",Value::String(if changed{"applied_and_running"}else{"unchanged_and_running"}.into())),("timestamp",Value::Number(aegis::auth::now_epoch() as f64)),("redirect_requested",Value::Bool(redirect)),("redirect_verified",Value::Bool(verified)),("lan_count",Value::Number(lans.len() as f64)),("verified_count",Value::Number(healthy.len() as f64)),("health_check",Value::String("local DNS canaries A/AAAA".into()))]);
+    let result=obj(vec![("status",Value::String(if changed{"applied_and_running"}else{"unchanged_and_running"}.into())),("timestamp",Value::Number(aegis::auth::now_epoch() as f64)),("redirect_requested",Value::Bool(redirect)),("redirect_verified",Value::Bool(verified)),("lan_count",Value::Number(lans.len() as f64)),("verified_count",Value::Number(healthy.len() as f64)),("health_check",Value::String("local DNS canaries A/AAAA".into())),("forwarded_ipv6_dns_blocked",Value::Bool(verified)),("forwarded_dot_doq_blocked",Value::Bool(verified)),("arbitrary_https_doh_blocked",Value::Bool(false))]);
     let path=std::path::Path::new("/var/lib/aegis/dns_shield/enforcement.json");
     // Report contains counts, not private client DNS histories.
     let tmp=path.with_extension(format!("{}.{}.tmp",std::process::id(),aegis::auth::now_epoch()));
@@ -2169,6 +2183,16 @@ fn main() -> std::io::Result<()> {
         env::var("AEGIS_FW_SOCKET").unwrap_or_else(|_| "/run/aegis/fw-agent.sock".into()),
     );
     let audit_path = state_dir.join("fw-agent-audit.jsonl");
+
+    if args.get(1).map(String::as_str) == Some("stage-initial-policy") {
+        let path = args.get(2).ok_or_else(|| std::io::Error::other("missing initial config path"))?;
+        let raw = fs::read_to_string(path)?;
+        let cfg = json::parse(&raw).map_err(std::io::Error::other)?;
+        let policy = FirewallPolicy::from_json(cfg.get("policy").ok_or_else(||std::io::Error::other("missing initial policy"))?).map_err(std::io::Error::other)?;
+        FirewallEngine::new(&state_dir, &table_name).stage_initial(&policy).map_err(std::io::Error::other)?;
+        println!("AEGIS initial firewall staged; no kernel changes");
+        return Ok(());
+    }
 
     if args.get(1).map(String::as_str) == Some("restore") {
         resume_or_rollback_tx(true);

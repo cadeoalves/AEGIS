@@ -8,7 +8,17 @@
     "vw_hyperlayer.drawer_layer": "Layer",
     "vw_hyperlayer.drawer_status": "Status",
     "vw_hyperlayer.drawer_score": "Score",
-    "vw_hyperlayer.drawer_summary": "Summary"
+    "vw_hyperlayer.drawer_summary": "Summary",
+    "vw_hyperlayer.configure": "Configure layer",
+    "vw_hyperlayer.configure_hint": "Open the relevant module to configure actual security controls; the score is diagnostic, not a guarantee.",
+    "vw_hyperlayer.limitations": "Limitations",
+    "vw_hyperlayer.state_active": "Active",
+    "vw_hyperlayer.state_healthy": "Healthy",
+    "vw_hyperlayer.state_partial": "Partial",
+    "vw_hyperlayer.state_degraded": "Degraded",
+    "vw_hyperlayer.state_observed": "Observed",
+    "vw_hyperlayer.state_limited": "Limited",
+    "vw_hyperlayer.state_unknown": "Unknown"
   },
   "pt-BR": {
     "vw_hyperlayer.title": "AEGIS HyperLayer L1–L10",
@@ -19,7 +29,17 @@
     "vw_hyperlayer.drawer_layer": "Camada",
     "vw_hyperlayer.drawer_status": "Status",
     "vw_hyperlayer.drawer_score": "Score",
-    "vw_hyperlayer.drawer_summary": "Resumo"
+    "vw_hyperlayer.drawer_summary": "Resumo",
+    "vw_hyperlayer.configure": "Configurar camada",
+    "vw_hyperlayer.configure_hint": "Abra o módulo correspondente para configurar controles reais. A pontuação é diagnóstica, não uma garantia de proteção.",
+    "vw_hyperlayer.limitations": "Limitações",
+    "vw_hyperlayer.state_active": "Ativo",
+    "vw_hyperlayer.state_healthy": "Saudável",
+    "vw_hyperlayer.state_partial": "Parcial",
+    "vw_hyperlayer.state_degraded": "Degradado",
+    "vw_hyperlayer.state_observed": "Observado",
+    "vw_hyperlayer.state_limited": "Limitado",
+    "vw_hyperlayer.state_unknown": "Desconhecido"
   },
   "pt-PT": {
     "vw_hyperlayer.title": "AEGIS HyperLayer L1–L10",
@@ -30,7 +50,17 @@
     "vw_hyperlayer.drawer_layer": "Camada",
     "vw_hyperlayer.drawer_status": "Estado",
     "vw_hyperlayer.drawer_score": "Pontuação",
-    "vw_hyperlayer.drawer_summary": "Resumo"
+    "vw_hyperlayer.drawer_summary": "Resumo",
+    "vw_hyperlayer.configure": "Configurar camada",
+    "vw_hyperlayer.configure_hint": "Abra o módulo correspondente para configurar controlos reais. A pontuação é diagnóstica, não uma garantia de proteção.",
+    "vw_hyperlayer.limitations": "Limitações",
+    "vw_hyperlayer.state_active": "Ativo",
+    "vw_hyperlayer.state_healthy": "Saudável",
+    "vw_hyperlayer.state_partial": "Parcial",
+    "vw_hyperlayer.state_degraded": "Degradado",
+    "vw_hyperlayer.state_observed": "Observado",
+    "vw_hyperlayer.state_limited": "Limitado",
+    "vw_hyperlayer.state_unknown": "Desconhecido"
   },
   "es-ES": {
     "vw_hyperlayer.title": "AEGIS HyperLayer L1–L10",
@@ -41,7 +71,17 @@
     "vw_hyperlayer.drawer_layer": "Capa",
     "vw_hyperlayer.drawer_status": "Estado",
     "vw_hyperlayer.drawer_score": "Puntuación",
-    "vw_hyperlayer.drawer_summary": "Resumen"
+    "vw_hyperlayer.drawer_summary": "Resumen",
+    "vw_hyperlayer.configure": "Configurar capa",
+    "vw_hyperlayer.configure_hint": "Abra el módulo correspondiente para configurar controles reales. La puntuación es diagnóstica, no una garantía.",
+    "vw_hyperlayer.limitations": "Limitaciones",
+    "vw_hyperlayer.state_active": "Activo",
+    "vw_hyperlayer.state_healthy": "Saludable",
+    "vw_hyperlayer.state_partial": "Parcial",
+    "vw_hyperlayer.state_degraded": "Degradado",
+    "vw_hyperlayer.state_observed": "Observado",
+    "vw_hyperlayer.state_limited": "Limitado",
+    "vw_hyperlayer.state_unknown": "Desconocido"
   },
   "de-DE": {
     "vw_hyperlayer.title": "AEGIS HyperLayer L1–L10",
@@ -52,7 +92,17 @@
     "vw_hyperlayer.drawer_layer": "Schicht",
     "vw_hyperlayer.drawer_status": "Status",
     "vw_hyperlayer.drawer_score": "Bewertung",
-    "vw_hyperlayer.drawer_summary": "Zusammenfassung"
+    "vw_hyperlayer.drawer_summary": "Zusammenfassung",
+    "vw_hyperlayer.configure": "Schicht konfigurieren",
+    "vw_hyperlayer.configure_hint": "Öffnen Sie das entsprechende Modul für echte Schutzmaßnahmen. Der Wert dient der Diagnose und ist keine Garantie.",
+    "vw_hyperlayer.limitations": "Einschränkungen",
+    "vw_hyperlayer.state_active": "Aktiv",
+    "vw_hyperlayer.state_healthy": "Intakt",
+    "vw_hyperlayer.state_partial": "Teilweise",
+    "vw_hyperlayer.state_degraded": "Beeinträchtigt",
+    "vw_hyperlayer.state_observed": "Beobachtet",
+    "vw_hyperlayer.state_limited": "Begrenzt",
+    "vw_hyperlayer.state_unknown": "Unbekannt"
   },
   "fr-FR": {
     "vw_hyperlayer.title": "AEGIS HyperLayer L1–L10",
@@ -63,6 +113,16 @@
     "vw_hyperlayer.drawer_layer": "Couche",
     "vw_hyperlayer.drawer_status": "Statut",
     "vw_hyperlayer.drawer_score": "Score",
-    "vw_hyperlayer.drawer_summary": "Résumé"
+    "vw_hyperlayer.drawer_summary": "Résumé",
+    "vw_hyperlayer.configure": "Configurer la couche",
+    "vw_hyperlayer.configure_hint": "Ouvrez le module correspondant pour configurer les contrôles réels. Le score est un diagnostic, pas une garantie.",
+    "vw_hyperlayer.limitations": "Limites",
+    "vw_hyperlayer.state_active": "Actif",
+    "vw_hyperlayer.state_healthy": "Sain",
+    "vw_hyperlayer.state_partial": "Partiel",
+    "vw_hyperlayer.state_degraded": "Dégradé",
+    "vw_hyperlayer.state_observed": "Observé",
+    "vw_hyperlayer.state_limited": "Limité",
+    "vw_hyperlayer.state_unknown": "Inconnu"
   }
 }

@@ -162,6 +162,24 @@ impl FirewallEngine {
         }
     }
 
+    /// Stage a new installation's first policy without touching the live kernel.
+    /// Both snapshots must be absent; never replace the policy of an existing appliance.
+    pub fn stage_initial(&self, policy: &FirewallPolicy) -> Result<(), String> {
+        let _guard = self.acquire_lock().map_err(|e| e.to_string())?;
+        let active = self.active_nft_path();
+        let good = self.known_good_nft_path();
+        if active.exists() || good.exists() || self.pending_path().exists() {
+            return Err("initial firewall policy already exists".into());
+        }
+        let candidate = render_policy(policy, &self.table_name).map_err(|e| format!("invalid initial policy: {e:?}"))?;
+        atomic_write(&good, candidate.as_bytes()).map_err(|e| e.to_string())?;
+        if let Err(e) = atomic_write(&active, candidate.as_bytes()) {
+            let _ = fs::remove_file(&good);
+            return Err(e.to_string());
+        }
+        Ok(())
+    }
+
     /// Atomically apply a validated policy with timed confirmation & rollback state.
     pub fn apply_with_rollback(
         &self,

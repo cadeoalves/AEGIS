@@ -41,7 +41,8 @@ pub fn category_seed_domains(cat: &str) -> &'static [&'static str] {
         "malware" => &["malware-test.aegis.lab", "c2-test.aegis.lab"],
         "phishing" => &["phishing-test.aegis.lab"],
         "cryptomining" => &["miner-test.aegis.lab"],
-        "tunnels" => &["tunnel-test.aegis.lab", "ngrok-test.aegis.lab"],
+        // Apple's documented network-filtering policy: return a negative DNS answer only when the tunnels category is enabled.
+        "tunnels" => &["tunnel-test.aegis.lab", "ngrok-test.aegis.lab", "mask.icloud.com", "mask-h2.icloud.com"],
         "adult" => &["adult-test.aegis.lab"],
         "gambling" => &["gambling-test.aegis.lab"],
         "social" => &["social-test.aegis.lab"],
@@ -105,13 +106,22 @@ pub const NATIVE_LISTEN_CONF: &str = "/etc/unbound/unbound.conf.d/aegis-installe
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct DnsLan { pub interface: String, pub addr: std::net::Ipv4Addr, pub network: String }
 
-fn assigned_dns_lans(assignments:&[Value],live:&[crate::network::DiscoveredInterface])->Vec<DnsLan> {
+fn assigned_dns_lans(assignments:&[Value],live:&[crate::network::DiscoveredInterface],install:&Value,dhcp:&Value)->Vec<DnsLan> {
     let mut result=Vec::new();
     for a in assignments {
-        if a.get_bool("enabled")!=Some(true) || !matches!(a.get_str("role"),Some("LAN"|"VLAN"|"DMZ")) {continue;}
+        if a.get_bool("enabled")!=Some(true) {continue;}
         let name=a.get_str("name").unwrap_or("");
         if crate::policy::validate_interface_name(name).is_err(){continue;}
         let Some(cidr)=a.get_str("cidr") else {continue;};
+        // A combined LAN/management port remains a protected client network.
+        // Dedicated management-only ports are not redirected unless they host an explicitly enabled DHCP scope.
+        let managed_client = match a.get_str("role") {
+            Some("LAN"|"VLAN"|"DMZ") => true,
+            Some("MGMT") => (install.get_str("lan_interface")==Some(name) && install.get_str("lan_cidr")==Some(cidr)) ||
+                crate::services::dhcp_scopes(dhcp).iter().any(|scope| scope.get_bool("enabled")==Some(true) && scope.get_str("interface")==Some(name) && crate::services::dhcp_subnet_matches(scope,cidr)),
+            _ => false,
+        };
+        if !managed_client {continue;}
         let Some((ip,prefix))=cidr.split_once('/') else {continue;};
         let Ok(addr)=ip.parse::<std::net::Ipv4Addr>() else {continue;};
         let Ok(p)=prefix.parse::<u32>() else {continue;};
@@ -125,7 +135,8 @@ fn assigned_dns_lans(assignments:&[Value],live:&[crate::network::DiscoveredInter
     result
 }
 pub fn native_dns_lans()->Vec<DnsLan>{
-    assigned_dns_lans(&crate::services::dhcp_interfaces(),&crate::network::discover_interfaces())
+    let install=fs::read_to_string("/etc/aegis/installer-summary.json").ok().and_then(|s|parse(&s).ok()).unwrap_or(Value::Null);
+    assigned_dns_lans(&crate::services::dhcp_interfaces(),&crate::network::discover_interfaces(),&install,&crate::services::load_dhcpv4())
 }
 pub fn render_native_dns_listeners(lans:&[DnsLan])->String{
     let mut out=String::from("# AEGIS managed LAN DNS listeners
@@ -153,9 +164,23 @@ table inet aegis_dns_guard {
   iifname "{}" ip saddr {} tcp dport 53 counter dnat ip to {}:53
 "#,lan.interface,lan.network,lan.addr,lan.interface,lan.network,lan.addr));
     }}
-    out.push_str(" }
-}
-");out
+    out.push_str(" }\n chain prevent_dns_bypass { type filter hook forward priority -10; policy accept;\n");
+    if enabled {
+        // Only verified LAN ingress interfaces are covered. IPv6 has no managed
+        // resolver listener yet; deny forwarded IPv6 DNS rather than claim interception.
+        // HTTPS/443 is intentionally never blanket-blocked (DoH requires endpoint policy).
+        let mut interfaces=BTreeSet::new();
+        for lan in lans {
+            if interfaces.insert(&lan.interface) {
+                for proto in ["tcp","udp"] {
+                    out.push_str(&format!(r#"  iifname "{}" meta nfproto ipv6 {} dport 53 counter drop
+  iifname "{}" {} dport 853 counter drop
+"#,lan.interface,proto,lan.interface,proto));
+                }
+            }
+        }
+    }
+    out.push_str(" }\n}\n");out
 }
 fn dns_wire_probe(server:std::net::Ipv4Addr,domain:&str,qtype:u16)->Result<(u8,u16,bool),String>{
     use std::{net::UdpSocket,time::Duration};
@@ -815,6 +840,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn apple_private_relay_respects_tunnel_policy_and_allowlist() {
+        let mut cfg = default_config();
+        let domains = ["mask.icloud.com", "mask-h2.icloud.com"];
+        for domain in domains { assert_ne!(evaluate_domain(&cfg,domain).get_str("decision"),Some("block")); }
+        if let Value::Object(ref mut m)=cfg {
+            if let Some(Value::Object(cats))=m.get_mut("categories"){cats.insert("tunnels".into(),Value::Bool(true));}
+        }
+        for domain in domains { assert_eq!(evaluate_domain(&cfg,domain).get_str("decision"),Some("block")); }
+        if let Value::Object(ref mut m)=cfg {m.insert("allowlist".into(),Value::Array(vec![Value::String("mask.icloud.com".into())]));}
+        assert_eq!(evaluate_domain(&cfg,"mask.icloud.com").get_str("decision"),Some("allow"));
+    }
+
+    #[test]
+    fn combined_lan_management_is_protected_but_dedicated_mgmt_and_wan_are_not() {
+        let install=parse(r#"{"lan_interface":"ens18","lan_cidr":"192.168.10.1/24"}"#).unwrap();
+        let dhcp=parse(r#"{"scopes":[{"enabled":true,"interface":"mgmt20","subnet":"192.168.20.0/24","pool_start":"192.168.20.100","pool_end":"192.168.20.199"}]}"#).unwrap();
+        let assignments=parse(r#"[{"name":"ens18","role":"MGMT","enabled":true,"cidr":"192.168.10.1/24"},{"name":"mgmt20","role":"MGMT","enabled":true,"cidr":"192.168.20.1/24"},{"name":"mgmt30","role":"MGMT","enabled":true,"cidr":"192.168.30.1/24"},{"name":"ens19","role":"WAN","enabled":true,"cidr":"10.120.1.119/24"}]"#).unwrap();
+        let live:Vec<_> = assignments.as_array().unwrap().iter().map(|a|crate::network::DiscoveredInterface{
+            name:a.get_str("name").unwrap().into(), mac:String::new(), mtu:1500,operstate:"up".into(),carrier:true,driver:String::new(),speed_mbps:None,duplex:String::new(),rx_bytes:0,tx_bytes:0,rx_errors:0,tx_errors:0,rx_dropped:0,tx_dropped:0,ipv4:vec![a.get_str("cidr").unwrap().into()],ipv6:vec![]
+        }).collect();
+        let lans=assigned_dns_lans(assignments.as_array().unwrap(),&live,&install,&dhcp);
+        assert_eq!(lans.iter().map(|l|l.interface.as_str()).collect::<Vec<_>>(),vec!["ens18","mgmt20"]);
+        let empty=assigned_dns_lans(assignments.as_array().unwrap(),&[],&install,&dhcp);
+        assert!(empty.is_empty());
+    }
+
+    #[test]
     fn native_dns_enforcement_render_and_migration() {
         let lan=DnsLan{interface:"lan0.20".into(),addr:"192.168.20.1".parse().unwrap(),network:"192.168.20.0/24".into()};
         let listeners=render_native_dns_listeners(&[lan.clone()]);
@@ -823,7 +875,13 @@ mod tests {
         let rules=render_dns_redirect(&[lan.clone()],true);
         assert!(rules.contains(r#"iifname "lan0.20" ip saddr 192.168.20.0/24 udp dport 53 counter dnat ip to 192.168.20.1:53"#));
         assert!(rules.contains("tcp dport 53"));
-        assert!(!render_dns_redirect(&[lan],false).contains("dnat"));
+        assert!(rules.contains(r#"iifname "lan0.20" meta nfproto ipv6 udp dport 53 counter drop"#));
+        assert!(rules.contains(r#"iifname "lan0.20" tcp dport 853 counter drop"#));
+        assert!(rules.contains(r#"iifname "lan0.20" udp dport 853 counter drop"#));
+        assert!(!rules.contains("dport 443"));
+        let disabled=render_dns_redirect(&[lan],false);
+        assert!(!disabled.contains("dnat"));
+        assert!(!disabled.contains("counter drop"));
         let old=parse(r#"{"enabled":true,"block_external_dns_53":false}"#).unwrap();
         assert_eq!(source_config(&old).get_bool("block_external_dns_53"),Some(true));
         let optout=parse(r#"{"enabled":true,"dns_enforcement_version":1,"block_external_dns_53":false}"#).unwrap();

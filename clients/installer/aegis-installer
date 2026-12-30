@@ -219,6 +219,36 @@ def validate_profile(cfg):
     return errors
 
 
+def initial_firewall_policy(cfg):
+    """Installer-owned initial policy; only a configured LAN may initiate WAN forwarding."""
+    lan = cfg["lan_interface"]
+    net = str(ipaddress.IPv4Interface(cfg["lan_cidr"]).network)
+    wan = cfg.get("wan_interface") if cfg.get("wan_mode") in ("dhcp", "static") else None
+    if wan == lan: raise ValueError("WAN and LAN must be distinct")
+    rules = []
+    def rule(id, direction, action, protocol, ingress, src=None, dst=None, egress=None, port=None):
+        r = {"id":id,"enabled":True,"direction":direction,"action":action,"protocol":protocol,"in_interface":ingress,"log":False}
+        for k,v in (("src",src),("dst",dst),("out_interface",egress),("dport_start",port)):
+            if v is not None: r[k] = v
+        rules.append(r)
+    if cfg.get("dhcp_enabled"): rule("lan-dhcp","input","allow","udp",lan,port=67)
+    for proto in ("tcp","udp"): rule("lan-dns-"+proto,"input","allow",proto,lan,src=net,port=53)
+    for port in (80,443): rule("lan-web-"+str(port),"input","allow","tcp",lan,src=net,port=port)
+    rule("lan-icmp","input","allow","icmp",lan,src=net)
+    rule("lan-ntp","input","allow","udp",lan,src=net,port=123)
+    nat = []
+    if wan:
+        if cfg.get("wan_mode")=="dhcp": rule("wan-dhcp-client","input","allow","udp",wan,port=68)
+        for proto in ("tcp","udp"):
+            rule("deny-external-dns-"+proto,"forward","drop",proto,lan,src=net,egress=wan,port=53)
+            rule("deny-encrypted-dns-"+proto,"forward","drop",proto,lan,src=net,egress=wan,port=853)
+        if cfg.get("wan_mode")=="static":
+            rule("deny-upstream-management","forward","drop","any",lan,src=net,dst=str(ipaddress.IPv4Interface(cfg["wan_cidr"]).network),egress=wan)
+        rule("lan-internet","forward","allow","any",lan,src=net,egress=wan)
+        nat.append({"id":"lan-internet-nat","enabled":True,"kind":"masquerade","out_interface":wan,"src":net,"comment":"LAN internet NAT"})
+    return {"version":1,"anti_spoofing":True,"default_input":"drop","default_output":"allow","default_forward":"drop","wan_interface":wan,"rules":rules,"nat_rules":nat}
+
+
 def dhcp_config(cfg):
     """Render the LAN-only native configuration; use the same bytes preflight and install."""
     if not cfg.get("dhcp_enabled"):
@@ -378,6 +408,21 @@ def perform_install(cfg, dry_run=False, progress=print):
             "license": {"spdx":"AGPL-3.0-only","sha256":license_sha256(),"accepted_at":int(time.time()),"accepted":True},
         }
         (tgt / "etc/aegis/installer-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+        # Generate the same validated policy used by the privileged agent, not a separate unmanaged ruleset.
+        initial_config=tgt / "var/lib/aegis/config.json"
+        initial_config.parent.mkdir(parents=True,exist_ok=True)
+        initial_policy=initial_firewall_policy(cfg)
+        if initial_config.exists():
+            base=json.loads(initial_config.read_text())
+            if base.get("policy",{}).get("rules") or base.get("policy",{}).get("nat_rules"):
+                raise RuntimeError("Refusing to overwrite an existing firewall policy in installer target")
+        else: base={"schema_version":1,"revision":1}
+        base.update({"hostname":cfg["hostname"],"policy":initial_policy})
+        initial_config.write_text(json.dumps(base,indent=2)+"\n")
+        os.chmod(initial_config,0o640)
+        run(["chroot",str(tgt),"/usr/local/bin/aegis-fw-agent","stage-initial-policy","/var/lib/aegis/config.json"])
+        if initial_policy["nat_rules"]:
+            run(["chroot",str(tgt),"systemctl","enable","aegis-ipv4-forwarding.service"])
         license_record=tgt / "etc/aegis/license-acceptance.json"
         license_record.write_text(json.dumps(summary["license"],indent=2)+"\n")
         os.chmod(license_record,0o644)

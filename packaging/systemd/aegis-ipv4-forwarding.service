@@ -1,0 +1,17 @@
+[Unit]
+Description=AEGIS IPv4 forwarding only with an active restricted firewall policy
+BindsTo=aegis-fw-agent.service
+After=aegis-fw-agent.service
+PartOf=aegis-fw-agent.service
+Before=networking.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/bin/sh -ec '/usr/sbin/nft list chain inet aegis forward | grep -q "policy drop"'
+ExecStartPre=/bin/sh -ec '/usr/sbin/nft list chain inet aegis postrouting | grep -q "masquerade"'
+ExecStart=/usr/sbin/sysctl -w net.ipv4.ip_forward=1
+ExecStop=/usr/sbin/sysctl -w net.ipv4.ip_forward=0
+
+[Install]
+WantedBy=aegis-fw-agent.service

@@ -132,10 +132,12 @@ impl AppState {
         let mut ai_config = AiConfig::default();
         ai_config.mode = crate::dns_shield::load_ai_mode();
         if let Ok(sec) = store.load_secrets() {
-            ai_config.has_api_key = sec
-                .get_str("ai_api_key")
-                .map(|s| !s.is_empty())
-                .unwrap_or(false);
+            if let Some(record)=sec.get("ai_provider_settings") {
+                if let Ok(saved)=ai_config.provider_patch(record) {
+                    ai_config=saved;
+                    ai_config.has_api_key=ai_config.scoped_key(record).is_some();
+                }
+            }
         }
 
         let fw_socket = std::env::var("AEGIS_FW_SOCKET")
@@ -336,12 +338,8 @@ impl AppState {
     }
 
     pub fn ai_api_key(&self) -> Option<String> {
-        self.store
-            .load_secrets()
-            .ok()?
-            .get_str("ai_api_key")
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
+        let secrets=self.store.load_secrets().ok()?;
+        self.ai_config.scoped_key(secrets.get("ai_provider_settings")?)
     }
 
     pub fn telemetry_json(&self) -> Value {
@@ -3267,7 +3265,9 @@ fn route_api(
             let ti = crate::threat_intel::ThreatIntelState::load_from(&crate::threat_intel::default_threat_intel_path());
             let pqc = crate::quantum::probe_capabilities();
             let tls_ok = st.data_dir.join("tls/server.crt").exists();
-            ("200 OK", crate::hyperlayer::status_json(!st.auth.needs_setup(), tls_ok, pqc.x25519_mlkem768 && pqc.ml_dsa_65 && pqc.ed25519, cs.quorum_ok, ti.blocked_ips.len() + ti.blocked_domains.len()))
+            let kernel=st.fw_socket.as_ref().and_then(|sock|crate::ipc::call_agent(sock,&obj(vec![("op",Value::String("status".into())),("correlation_id",Value::String(cid.into()))])).ok())
+                .and_then(|r|r.get("data").and_then(|d|d.get_bool("table_loaded")));
+            ("200 OK", crate::hyperlayer::status_with_kernel(!st.auth.needs_setup(), tls_ok, pqc.x25519_mlkem768 && pqc.ml_dsa_65 && pqc.ed25519, cs.quorum_ok, ti.blocked_ips.len() + ti.blocked_domains.len(),kernel))
         }
         ("GET", "/api/v1/diagnostics/jobs") => {
             if let Err(e) = require_auth(st, req, false) { return e; }
@@ -4723,70 +4723,49 @@ fn route_api(
             let Ok(b) = parse_body_json(req) else {
                 return ("400 Bad Request", obj(vec![("error", Value::String("invalid JSON".into()))]));
             };
-            let provider = b
-                .get_str("provider")
-                .and_then(AiProvider::parse)
-                .unwrap_or(st.ai_config.provider);
-            let mode = match b.get("mode") {
-                None => st.ai_config.mode,
-                Some(v) => match v.as_str().and_then(AiMode::parse) {
-                    Some(mode) => mode,
-                    None => return ("400 Bad Request",obj(vec![("error",Value::String("Invalid AI operational mode".into()))])),
+            let mut next=match st.ai_config.provider_patch(&b) {
+                Ok(c)=>c,
+                Err(e)=>return ("400 Bad Request",obj(vec![("error",Value::String(e))])),
+            };
+            let mode=match b.get("mode") {
+                None=>st.ai_config.mode,
+                Some(v)=>match v.as_str().and_then(AiMode::parse) {
+                    Some(m)=>m,
+                    None=>return ("400 Bad Request",obj(vec![("error",Value::String("Invalid AI operational mode".into()))])),
                 },
             };
-            let endpoint = b
-                .get_str("endpoint")
-                .unwrap_or(&st.ai_config.endpoint)
-                .to_string();
-            let allow_private = b
-                .get_bool("allow_private_endpoint")
-                .unwrap_or(st.ai_config.allow_private_endpoint);
-            if let Err(e) = ai::validate_endpoint_url(&endpoint, provider, allow_private) {
-                return ("400 Bad Request", obj(vec![("error", Value::String(e))]));
+            // A mode-only operation (including emergency stop) must never require
+            // an external provider, a model, or a newly entered credential.
+            if b.as_object().map(|m|m.len()==1 && m.contains_key("mode")).unwrap_or(false) {
+                if let Err(e)=crate::dns_shield::save_ai_mode(mode) {return ("500 Internal Server Error",obj(vec![("error",Value::String(e))]));}
+                st.ai_config.mode=mode;
+                st.audit.record(cid,&sess.username,sess.role.as_str(),"update_ai_mode",mode.as_str(),"ok","AI mode updated");
+                return ("200 OK",st.ai_config.to_public_json());
             }
-            if let Err(e)=crate::dns_shield::save_ai_mode(mode) { return ("500 Internal Server Error",obj(vec![("error",Value::String(e))])); }
-            st.ai_config.provider = provider;
-            st.ai_config.mode = mode;
-            st.ai_config.endpoint = endpoint;
-            if let Some(m) = b.get_str("model") {
-                st.ai_config.model = m.to_string();
+            let sec=match st.store.load_secrets(){Ok(v)=>v,Err(e)=>return ("500 Internal Server Error",obj(vec![("error",Value::String(e))]))};
+            let record=sec.get("ai_provider_settings").unwrap_or(&Value::Null);
+            let key=match next.draft_key(record,&b){
+                Ok(k)=>k,Err(e)=>return ("400 Bad Request",obj(vec![("error",Value::String(e))])),
+            };
+            if next.provider.needs_key() && key.is_none() {
+                return ("400 Bad Request",obj(vec![("error",Value::String("API key required for the selected provider".into()))]));
             }
-            if let Some(t) = b.get_u64("timeout_secs") {
-                st.ai_config.timeout_secs = t.clamp(2, 60);
+            if next.provider!=AiProvider::Disabled && next.model.is_empty(){
+                return ("400 Bad Request",obj(vec![("error",Value::String("Select a model returned by the provider".into()))]));
             }
-            if let Some(mt) = b.get_u64("max_tokens") {
-                st.ai_config.max_tokens = (mt as u32).clamp(64, 4096);
+            let mut map=sec.as_object().cloned().unwrap_or_default();
+            map.insert("ai_provider_settings".into(),next.credentials_record(key.as_deref()));
+            // The old single unscoped key must not be sent to a different provider.
+            map.remove("ai_api_key");
+            if let Err(e)=st.store.save_secrets(&Value::Object(map)){return ("500 Internal Server Error",obj(vec![("error",Value::String(e))]));}
+            if let Err(e)=crate::dns_shield::save_ai_mode(mode) {
+                let _=st.store.save_secrets(&sec);
+                return ("500 Internal Server Error",obj(vec![("error",Value::String(e))]));
             }
-            if let Some(temp) = b.get("temperature").and_then(|v| v.as_f64()) {
-                st.ai_config.temperature = temp.clamp(0.0, 2.0);
-            }
-            if let Some(budget) = b.get_u64("token_budget_daily") {
-                st.ai_config.token_budget_daily = budget.clamp(1000, 10_000_000);
-            }
-            if let Some(sp) = b.get_str("secondary_provider").and_then(AiProvider::parse) {
-                st.ai_config.secondary_provider = sp;
-            }
-            if let Some(se) = b.get_str("secondary_endpoint") {
-                st.ai_config.secondary_endpoint = se.to_string();
-            }
-            if let Some(sm) = b.get_str("secondary_model") {
-                st.ai_config.secondary_model = sm.to_string();
-            }
-            if let Some(fl) = b.get_bool("fallback_local") {
-                st.ai_config.fallback_local = fl;
-            }
-            st.ai_config.allow_private_endpoint = allow_private;
-            if let Some(key) = b.get_str("api_key").filter(|k| !k.is_empty()) {
-                let mut sec = st.store.load_secrets().unwrap_or_else(|_| obj(vec![]));
-                let mut map = sec.as_object().cloned().unwrap_or_default();
-                map.insert("ai_api_key".into(), Value::String(key.to_string()));
-                sec = Value::Object(map);
-                if let Err(e) = st.store.save_secrets(&sec) {
-                    return ("500 Internal Server Error", obj(vec![("error", Value::String(e))]));
-                }
-                st.ai_config.has_api_key = true;
-            }
-            st.audit.record(cid, &sess.username, sess.role.as_str(), "update_ai_config", provider.as_str(), "ok", "AI config updated (key stored separately)");
+            next.mode=mode;
+            next.has_api_key=key.is_some();
+            st.ai_config=next;
+            st.audit.record(cid,&sess.username,sess.role.as_str(),"update_ai_config",st.ai_config.provider.as_str(),"ok","AI provider settings saved securely");
             ("200 OK", st.ai_config.to_public_json())
         }
 
@@ -4798,8 +4777,13 @@ fn route_api(
             if !sess.role.can_manage_ai() {
                 return ("403 Forbidden", obj(vec![("error", Value::String("Administrator role required".into()))]));
             }
-            let key = st.ai_api_key();
-            match ai::discover_models(&st.ai_config, key.as_deref()) {
+            let draft=if req.method=="POST" {match parse_body_json(req){Ok(v)=>v,Err(e)=>return ("400 Bad Request",obj(vec![("error",Value::String(e))]))}}else{obj(vec![])};
+            let cfg=match st.ai_config.provider_patch(&draft){Ok(v)=>v,Err(e)=>return ("400 Bad Request",obj(vec![("error",Value::String(e))]))};
+            let secrets=match st.store.load_secrets(){Ok(v)=>v,Err(e)=>return ("500 Internal Server Error",obj(vec![("error",Value::String(e))]))};
+            let key=match cfg.draft_key(secrets.get("ai_provider_settings").unwrap_or(&Value::Null),&draft) {
+                Ok(v)=>v,Err(e)=>return ("400 Bad Request",obj(vec![("error",Value::String(e))])),
+            };
+            match ai::discover_models(&cfg, key.as_deref()) {
                 Ok(v) => ("200 OK", v),
                 Err(e) => ("502 Bad Gateway", obj(vec![("ok", Value::Bool(false)), ("error", Value::String(e))])),
             }
@@ -4813,21 +4797,13 @@ fn route_api(
             if !sess.role.can_manage_ai() {
                 return ("403 Forbidden", obj(vec![("error", Value::String("Administrator role required".into()))]));
             }
-            let key = st.ai_api_key();
-            let t0 = Instant::now();
-            let prov = st.ai_config.provider.as_str().to_string();
-            let model = st.ai_config.model.clone();
-            match ai::test_connection(&st.ai_config, key.as_deref()) {
-                Ok(v) => {
-                    let ms = t0.elapsed().as_millis() as u64;
-                    st.ai_config.record_call(&prov, &model, ms, true, "test_connection ok", 0);
-                    ("200 OK", v)
-                }
-                Err(e) => {
-                    let ms = t0.elapsed().as_millis() as u64;
-                    st.ai_config.record_call(&prov, &model, ms, false, &e, 0);
-                    ("502 Bad Gateway", obj(vec![("ok", Value::Bool(false)), ("error", Value::String(e))]))
-                }
+            let draft=match parse_body_json(req){Ok(v)=>v,Err(e)=>return ("400 Bad Request",obj(vec![("error",Value::String(e))]))};
+            let cfg=match st.ai_config.provider_patch(&draft){Ok(v)=>v,Err(e)=>return ("400 Bad Request",obj(vec![("error",Value::String(e))]))};
+            let secrets=match st.store.load_secrets(){Ok(v)=>v,Err(e)=>return ("500 Internal Server Error",obj(vec![("error",Value::String(e))]))};
+            let key=match cfg.draft_key(secrets.get("ai_provider_settings").unwrap_or(&Value::Null),&draft){Ok(v)=>v,Err(e)=>return ("400 Bad Request",obj(vec![("error",Value::String(e))]))};
+            match ai::test_connection(&cfg,key.as_deref()) {
+                Ok(v)=>("200 OK",v),
+                Err(e)=>("502 Bad Gateway",obj(vec![("ok",Value::Bool(false)),("error",Value::String(e))])),
             }
         }
 
