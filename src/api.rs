@@ -59,6 +59,106 @@ pub struct AppState {
     pub dns_intel: DnsIntelEngine,
     pub ai_config: AiConfig,
     pub ai_proposals: Vec<AiProposal>,
+    pub hyperlayer_monitor: crate::hyperlayer::MonitorState,
+}
+
+/// Periodic, read-only local link and VIP monitoring independent of provider I/O.
+pub fn hyperlayer_interface_tick(state: &std::sync::Arc<std::sync::Mutex<AppState>>) {
+    let (configured, vips) = {
+        let Ok(st) = state.lock() else { return };
+        let mut map = std::collections::BTreeMap::new();
+        for i in &st.interface_configs {
+            map.insert(i.name.clone(), (i.name.clone(), "link".into(), i.role.clone(), i.enabled));
+        }
+        for i in &st.vlans { map.insert(i.name.clone(), (i.name.clone(), "vlan".into(), i.role.clone(), i.enabled)); }
+        for i in &st.bridges { map.insert(i.name.clone(), (i.name.clone(), "bridge".into(), String::new(), i.enabled)); }
+        for i in &st.bonds { map.insert(i.name.clone(), (i.name.clone(), "bond".into(), String::new(), i.enabled)); }
+        let configured: Vec<_> = map.into_values().collect();
+        let vips: Vec<_> = st.vips.iter().map(|v| (v.id.clone(), v.interface.clone(), v.cidr.clone(), v.enabled)).collect();
+        (configured, vips)
+    };
+    let live = crate::network::discover_interfaces();
+    let sample = crate::hyperlayer::interface_inventory(&live, &configured, &vips, crate::auth::now_epoch());
+    if let Ok(mut st) = state.lock() { st.hyperlayer_monitor.interface_sample = sample; }
+}
+
+/// Only the owner-authorized official Gemini endpoint receives an allowlisted
+/// summary of selected layers. No response is used to change a policy.
+pub fn hyperlayer_monitor_tick(state: &std::sync::Arc<std::sync::Mutex<AppState>>) {
+    let now = crate::auth::now_epoch();
+    let (cfg, key, selection, generation, users, tls_ok, socket, local_inventory) = {
+        let Ok(mut st) = state.lock() else { return };
+        if st.hyperlayer_monitor.config.layers.is_empty() || st.ai_config.mode == AiMode::Disabled {
+            st.hyperlayer_monitor.run_state = "disabled".into(); return;
+        }
+        if st.ai_config.provider != AiProvider::Gemini || st.ai_config.endpoint != AiProvider::Gemini.default_endpoint()
+            || st.ai_config.model.is_empty() {
+            st.hyperlayer_monitor.run_state = "waiting_provider".into(); return;
+        }
+        if !st.hyperlayer_monitor.due(now) { return; }
+        let Some(key) = st.ai_api_key() else {
+            st.hyperlayer_monitor.run_state = "waiting_provider".into(); return;
+        };
+        if st.ai_config.tokens_used_est.saturating_add(4096) > st.ai_config.token_budget_daily {
+            st.hyperlayer_monitor.run_state = "budget_paused".into(); return;
+        }
+        // Persist attempt before provider I/O: restart or settings edits cannot
+        // cause an immediate repeat. No external I/O if persistence fails.
+        if crate::store::atomic_write_file(&st.data_dir.join("hyperlayer-monitor-last-attempt"), now.to_string().as_bytes(), Some(0o600)).is_err() {
+            st.hyperlayer_monitor.run_state = "storage_error".into(); return;
+        }
+        st.hyperlayer_monitor.running = true;
+        st.hyperlayer_monitor.last_attempt = now;
+        st.hyperlayer_monitor.run_state = "running".into();
+        (st.ai_config.clone(), key, st.hyperlayer_monitor.config.layers.clone(),
+         st.hyperlayer_monitor.generation, !st.auth.needs_setup(),
+         st.data_dir.join("tls/server.crt").exists(), st.fw_socket.clone(), st.hyperlayer_monitor.interface_sample.clone())
+    };
+    let cs = crate::cluster::ClusterState::load_from(&crate::cluster::default_cluster_state_path());
+    let ti = crate::threat_intel::ThreatIntelState::load_from(&crate::threat_intel::default_threat_intel_path());
+    let pqc = crate::quantum::probe_capabilities();
+    let kernel = socket.as_ref().and_then(|sock| crate::ipc::call_agent(sock, &obj(vec![
+        ("op", Value::String("status".into())), ("correlation_id", Value::String("hyperlayer-monitor".into())),
+    ])).ok()).and_then(|r| r.get("data").and_then(|d| d.get_bool("table_loaded")));
+    let status = crate::hyperlayer::status_with_kernel(users, tls_ok,
+        pqc.x25519_mlkem768 && pqc.ml_dsa_65 && pqc.ed25519, cs.quorum_ok,
+        ti.blocked_ips.len() + ti.blocked_domains.len(), kernel);
+    let context = crate::hyperlayer::monitor_evidence_with_inventory(&status, &selection, &local_inventory).to_json_string();
+    let prompt = "Review the selected security layer states and diagnostic scores. List observations, unknowns, and recommended human verification by layer ID. Do not claim protection without evidence. Read-only analysis.";
+    {
+        let Ok(mut st) = state.lock() else { return };
+        if st.hyperlayer_monitor.generation != generation || st.ai_config.mode == AiMode::Disabled
+            || !st.ai_config.same_target(&cfg) || st.ai_config.model != cfg.model {
+            st.hyperlayer_monitor.running = false; st.hyperlayer_monitor.run_state = "idle".into(); return;
+        }
+    }
+    let start = std::time::Instant::now();
+    let result = ai::chat(&cfg, Some(key.as_str()), prompt, &context);
+    let elapsed = start.elapsed().as_millis() as u64;
+    let Ok(mut st) = state.lock() else { return };
+    st.hyperlayer_monitor.running = false;
+    if st.hyperlayer_monitor.generation != generation || st.ai_config.mode == AiMode::Disabled
+        || !st.ai_config.same_target(&cfg) || st.ai_config.model != cfg.model {
+        st.hyperlayer_monitor.run_state = "idle".into(); return;
+    }
+    let (ok, reply) = match result {
+        Ok(r) if !r.get_bool("injection_detected").unwrap_or(false) =>
+            (true, r.get_str("reply").unwrap_or("").chars().take(12000).collect::<String>()),
+        _ => (false, String::new()),
+    };
+    let tokens = ((context.len() + prompt.len() + reply.len()) / 4) as u64;
+    st.ai_config.record_call(cfg.provider.as_str(), &cfg.model, elapsed, ok, "hyperlayer read-only monitor", tokens);
+    st.hyperlayer_monitor.run_state = if ok { "completed" } else { "provider_error" }.into();
+    st.hyperlayer_monitor.last_report = obj(vec![
+        ("timestamp", Value::Number(crate::auth::now_epoch() as f64)),
+        ("layers", Value::Array(selection.into_iter().map(Value::String).collect())),
+        ("provider", Value::String(cfg.provider.as_str().into())),
+        ("model", Value::String(cfg.model)),
+        ("reply", Value::String(reply)),
+        ("ok", Value::Bool(ok)),
+    ]);
+    st.audit.record("hyperlayer-monitor", "system", "system", "hyperlayer_monitor", "L1-L10",
+        if ok { "ok" } else { "error" }, "read-only Gemini analysis; no policy changes");
 }
 
 impl AppState {
@@ -268,6 +368,7 @@ impl AppState {
             }
         }
 
+        let hyperlayer_monitor = crate::hyperlayer::MonitorState::load(&data_dir);
         Self {
             started_at: now_epoch(),
             version: crate::BUILD_VERSION,
@@ -297,6 +398,7 @@ impl AppState {
             dns_intel: DnsIntelEngine::default(),
             ai_config,
             ai_proposals: Vec::new(),
+            hyperlayer_monitor,
         }
     }
 
@@ -3259,6 +3361,27 @@ fn route_api(
             let hist = crate::telemetry::load_history(std::path::Path::new(crate::telemetry::DEFAULT_HISTORY_PATH), 120);
             ("200 OK", obj(vec![("samples", Value::Array(hist))]))
         }
+        ("GET", "/api/v1/security/layers/monitor") => {
+            if let Err(e) = require_auth(st, req, false) { return e; }
+            ("200 OK", st.hyperlayer_monitor.to_json())
+        }
+        ("POST", "/api/v1/security/layers/monitor") => {
+            let sess = match require_auth(st, req, true) { Ok(s) => s, Err(e) => return e };
+            if !sess.role.can_manage_ai() { return ("403 Forbidden", obj(vec![("error", Value::String("Administrator role required".into()))])); }
+            let Ok(body) = parse_body_json(req) else { return ("400 Bad Request", obj(vec![("error", Value::String("invalid JSON".into()))])); };
+            let cfg = match crate::hyperlayer::MonitorConfig::from_json(&body) {
+                Ok(c) => c, Err(e) => return ("400 Bad Request", obj(vec![("error", Value::String(e))])),
+            };
+            if !cfg.layers.is_empty() && (st.ai_config.provider != AiProvider::Gemini
+                || st.ai_config.endpoint != AiProvider::Gemini.default_endpoint()
+                || st.ai_config.model.is_empty() || st.ai_api_key().is_none()) {
+                return ("400 Bad Request", obj(vec![("error", Value::String("Configure official Google Gemini first".into()))]));
+            }
+            if let Err(e) = cfg.save(&st.data_dir) { return ("500 Internal Server Error", obj(vec![("error", Value::String(e))])); }
+            st.hyperlayer_monitor.update(cfg);
+            st.audit.record(cid, &sess.username, sess.role.as_str(), "hyperlayer_monitor_config", "L1-L10", "ok", "read-only Gemini monitoring selection updated");
+            ("200 OK", st.hyperlayer_monitor.to_json())
+        }
         ("GET", "/api/v1/security/layers") => {
             if let Err(e) = require_auth(st, req, false) { return e; }
             let cs = crate::cluster::ClusterState::load_from(&crate::cluster::default_cluster_state_path());
@@ -3661,14 +3784,17 @@ fn route_api(
             let Ok(b) = parse_body_json(req) else { return ("400 Bad Request", obj(vec![("error", Value::String("invalid JSON".into()))])); };
             let vlan = match crate::network::VlanConfig::from_json(&b) { Ok(v) => v, Err(e) => return ("400 Bad Request", obj(vec![("error", Value::String(e))])) };
             if let Err(e) = vlan.validate(&st.vlans) { return ("400 Bad Request", obj(vec![("error", Value::String(e))])); }
-            if let Some(ref sock) = st.fw_socket {
-                let _ = crate::ipc::call_agent(sock, &obj(vec![
+            let Some(ref sock) = st.fw_socket else {
+                return ("503 Service Unavailable", obj(vec![("error", Value::String("privileged fw-agent socket unavailable".into()))]));
+            };
+            if let Err(e) = crate::ipc::call_agent(sock, &obj(vec![
                     ("op", Value::String("network_apply".into())), ("kind", Value::String("vlan".into())),
                     ("action", Value::String("apply".into())), ("parent_if", Value::String(vlan.parent_if.clone())),
                     ("vlan_id", Value::Number(vlan.vlan_id as f64)), ("name", Value::String(vlan.name.clone())),
                     ("address_cidr", Value::String(vlan.ipv4_cidr.clone())), ("mtu", Value::Number(vlan.mtu as f64)),
                     ("correlation_id", Value::String(cid.into())),
-                ]));
+                ])) {
+                return ("400 Bad Request", obj(vec![("error", Value::String(e))]));
             }
             st.vlans.retain(|v| v.name != vlan.name);
             st.vlans.push(vlan.clone());
@@ -3682,13 +3808,16 @@ fn route_api(
             let Ok(b) = parse_body_json(req) else { return ("400 Bad Request", obj(vec![("error", Value::String("invalid JSON".into()))])); };
             let name = b.get_str("name").unwrap_or("").trim().to_string();
             if let Some(existing) = st.vlans.iter().find(|v| v.name == name).cloned() {
-                if let Some(ref sock) = st.fw_socket {
-                    let _ = crate::ipc::call_agent(sock, &obj(vec![
+                let Some(ref sock) = st.fw_socket else {
+                    return ("503 Service Unavailable", obj(vec![("error", Value::String("privileged fw-agent socket unavailable".into()))]));
+                };
+                if let Err(e) = crate::ipc::call_agent(sock, &obj(vec![
                         ("op", Value::String("network_apply".into())), ("kind", Value::String("vlan".into())),
                         ("action", Value::String("delete".into())), ("parent_if", Value::String(existing.parent_if)),
                         ("vlan_id", Value::Number(existing.vlan_id as f64)), ("name", Value::String(existing.name)),
                         ("correlation_id", Value::String(cid.into())),
-                    ]));
+                    ])) {
+                    return ("400 Bad Request", obj(vec![("error", Value::String(e))]));
                 }
             }
             st.vlans.retain(|v| v.name != name);

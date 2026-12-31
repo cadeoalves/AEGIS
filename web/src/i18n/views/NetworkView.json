@@ -169,7 +169,17 @@
     "vw_network.btn_tx_apply": "Safe Apply (90s Rollback)",
     "vw_network.btn_tx_confirm": "Confirm Changes",
     "vw_network.tx_banner": "Network change active — auto-rollback in",
-    "vw_network.search_placeholder": "Filter interfaces..."
+    "vw_network.search_placeholder": "Filter interfaces...",
+    "vw_network.select_interface": "Select interface",
+    "vw_network.parent_interface": "Parent interface",
+    "vw_network.members": "Members",
+    "vw_network.empty_logical": "No configured objects match this tab or filter.",
+    "vw_network.logical_load_error": "Unable to load the selected configuration",
+    "vw_network.logical_configured_hint": "Configured objects; check live interface state in Overview.",
+    "vw_network.any_interface": "Any interface",
+    "vw_network.interface_not_observed": "Not observed",
+    "vw_network.nat_ingress": "Ingress",
+    "vw_network.nat_egress": "Egress"
   },
   "pt-BR": {
     "vw_network.status_integrated": "Integrado",
@@ -341,7 +351,17 @@
     "vw_network.btn_tx_apply": "Aplicar Seguro (Rollback 90s)",
     "vw_network.btn_tx_confirm": "Confirmar Alterações",
     "vw_network.tx_banner": "Alteração de rede ativa — reversão automática em",
-    "vw_network.search_placeholder": "Filtrar interfaces..."
+    "vw_network.search_placeholder": "Filtrar interfaces...",
+    "vw_network.select_interface": "Selecionar interface",
+    "vw_network.parent_interface": "Interface principal",
+    "vw_network.members": "Membros",
+    "vw_network.empty_logical": "Nenhum objeto configurado corresponde a esta aba ou filtro.",
+    "vw_network.logical_load_error": "Não foi possível carregar a configuração selecionada",
+    "vw_network.logical_configured_hint": "Objetos configurados; consulte o estado real na Visão Geral.",
+    "vw_network.any_interface": "Qualquer interface",
+    "vw_network.interface_not_observed": "Não observada",
+    "vw_network.nat_ingress": "Entrada",
+    "vw_network.nat_egress": "Saída"
   },
   "pt-PT": {
     "vw_network.status_integrated": "Integrado",
@@ -513,7 +533,17 @@
     "vw_network.btn_tx_apply": "Aplicar Seguro (Rollback 90s)",
     "vw_network.btn_tx_confirm": "Confirmar Alterações",
     "vw_network.tx_banner": "Alteração de rede ativa — reversão automática em",
-    "vw_network.search_placeholder": "Filtrar interfaces..."
+    "vw_network.search_placeholder": "Filtrar interfaces...",
+    "vw_network.select_interface": "Selecionar interface",
+    "vw_network.parent_interface": "Interface principal",
+    "vw_network.members": "Membros",
+    "vw_network.empty_logical": "Nenhum objeto configurado corresponde a este separador ou filtro.",
+    "vw_network.logical_load_error": "Não foi possível carregar a configuração selecionada",
+    "vw_network.logical_configured_hint": "Objetos configurados; consulte o estado real na Visão Geral.",
+    "vw_network.any_interface": "Qualquer interface",
+    "vw_network.interface_not_observed": "Não observada",
+    "vw_network.nat_ingress": "Entrada",
+    "vw_network.nat_egress": "Saída"
   },
   "es-ES": {
     "vw_network.status_integrated": "Integrado",
@@ -685,7 +715,17 @@
     "vw_network.btn_tx_apply": "Aplicar Seguro (Rollback 90s)",
     "vw_network.btn_tx_confirm": "Confirmar Cambios",
     "vw_network.tx_banner": "Cambio de red activo — reversión automática en",
-    "vw_network.search_placeholder": "Filtrar interfaces..."
+    "vw_network.search_placeholder": "Filtrar interfaces...",
+    "vw_network.select_interface": "Seleccionar interfaz",
+    "vw_network.parent_interface": "Interfaz principal",
+    "vw_network.members": "Miembros",
+    "vw_network.empty_logical": "Ningún objeto configurado coincide con esta pestaña o filtro.",
+    "vw_network.logical_load_error": "No se pudo cargar la configuración seleccionada",
+    "vw_network.logical_configured_hint": "Objetos configurados; consulte el estado real en Resumen.",
+    "vw_network.any_interface": "Cualquier interfaz",
+    "vw_network.interface_not_observed": "No observada",
+    "vw_network.nat_ingress": "Entrada",
+    "vw_network.nat_egress": "Salida"
   },
   "de-DE": {
     "vw_network.status_integrated": "Integriert",
@@ -857,7 +897,17 @@
     "vw_network.btn_tx_apply": "Sicher Anwenden (90s Rollback)",
     "vw_network.btn_tx_confirm": "Änderungen Bestätigen",
     "vw_network.tx_banner": "Netzwerkänderung aktiv — Auto-Rollback in",
-    "vw_network.search_placeholder": "Schnittstellen filtern..."
+    "vw_network.search_placeholder": "Schnittstellen filtern...",
+    "vw_network.select_interface": "Schnittstelle auswählen",
+    "vw_network.parent_interface": "Übergeordnete Schnittstelle",
+    "vw_network.members": "Mitglieder",
+    "vw_network.empty_logical": "Keine konfigurierten Objekte für diesen Tab oder Filter.",
+    "vw_network.logical_load_error": "Die gewählte Konfiguration konnte nicht geladen werden",
+    "vw_network.logical_configured_hint": "Konfigurierte Objekte; den Live-Status finden Sie in der Übersicht.",
+    "vw_network.any_interface": "Beliebige Schnittstelle",
+    "vw_network.interface_not_observed": "Nicht beobachtet",
+    "vw_network.nat_ingress": "Eingang",
+    "vw_network.nat_egress": "Ausgang"
   },
   "fr-FR": {
     "vw_network.status_integrated": "Intégré",
@@ -1029,6 +1079,16 @@
     "vw_network.btn_tx_apply": "Appliquer Sûr (Rollback 90s)",
     "vw_network.btn_tx_confirm": "Confirmer Changements",
     "vw_network.tx_banner": "Changement réseau actif — annulation auto dans",
-    "vw_network.search_placeholder": "Filtrer interfaces..."
+    "vw_network.search_placeholder": "Filtrer interfaces...",
+    "vw_network.select_interface": "Sélectionner une interface",
+    "vw_network.parent_interface": "Interface parente",
+    "vw_network.members": "Membres",
+    "vw_network.empty_logical": "Aucun objet configuré ne correspond à cet onglet ou filtre.",
+    "vw_network.logical_load_error": "Impossible de charger la configuration sélectionnée",
+    "vw_network.logical_configured_hint": "Objets configurés ; consultez leur état réel dans la vue générale.",
+    "vw_network.any_interface": "Toute interface",
+    "vw_network.interface_not_observed": "Non observée",
+    "vw_network.nat_ingress": "Entrée",
+    "vw_network.nat_egress": "Sortie"
   }
 }

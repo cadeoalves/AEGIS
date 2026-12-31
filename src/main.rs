@@ -50,6 +50,20 @@ fn main() -> std::io::Result<()> {
         }
     });
 
+    // Keep local interface discovery independent of slow external AI calls.
+    let interface_state = Arc::clone(&state);
+    thread::spawn(move || loop {
+        aegis::api::hyperlayer_interface_tick(&interface_state);
+        thread::sleep(Duration::from_secs(15));
+    });
+
+    // Independent read-only monitor: no provider I/O under AppState lock.
+    let monitor_state = Arc::clone(&state);
+    thread::spawn(move || loop {
+        thread::sleep(Duration::from_secs(5));
+        aegis::api::hyperlayer_monitor_tick(&monitor_state);
+    });
+
     let listener = TcpListener::bind(&bind)?;
     println!("AEGIS control plane listening on http://{bind}");
     for incoming in listener.incoming() {

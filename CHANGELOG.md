@@ -1,3 +1,9 @@
+## 1.0.1-rc.9 — Experimental candidate (not yet released)
+
+- Dynamic Web Admin menus and inventory-backed interface selectors.
+- HyperLayer monitors current and future network interfaces locally; opt-in Gemini layer analysis sends aggregate diagnostics only.
+- Candidate: 141 Rust tests, six packager tests, frontend build and typecheck. Signed artifacts, appliance acceptance and ISO boot testing remain pending.
+
 ## 1.0.0 — Stable channel promotion
 
 - Maintainer-authorized promotion of RC6 functionality to a genuine non-prerelease version; retain signature, checksum and rollback controls.

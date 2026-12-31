@@ -3,9 +3,10 @@ import { onMounted, reactive, ref } from 'vue'
 import { api, notify } from '../api/client'
 import { t } from '../i18n'
 import PageHeader from '../components/PageHeader.vue'
+import InterfaceSelect from '../components/InterfaceSelect.vue'
 
 const loading = ref(false)
-const form = reactive({ ra_mode: 'disabled', interface: 'ens19', prefix: 'fd00:120:1::/64', router_lifetime_secs: 1800, managed_flag: false, other_flag: false, rdnss: '', dnssl: '', dhcpv6_enabled: false, dhcpv6_pool_start: 'fd00:120:1::100', dhcpv6_pool_end: 'fd00:120:1::200' })
+const form = reactive({ ra_mode: 'disabled', interface: '', prefix: '', router_lifetime_secs: 1800, managed_flag: false, other_flag: false, rdnss: '', dnssl: '', dhcpv6_enabled: false, dhcpv6_pool_start: '', dhcpv6_pool_end: '' })
 
 async function load() {
   loading.value = true
@@ -29,7 +30,7 @@ onMounted(load)
       <div class="card-hdr"><h2 class="card-title">{{ t('vw_dhcpv6ra.ra_card_title') }}</h2></div>
       <div class="form-grid">
         <div class="field"><label>{{ t('vw_dhcpv6ra.ra_mode') }}</label><select v-model="form.ra_mode" class="select"><option value="disabled">{{ t('vw_dhcpv6ra.mode_disabled') }}</option><option value="router_only">{{ t('vw_dhcpv6ra.mode_router_only') }}</option><option value="slaac">SLAAC</option><option value="stateless">{{ t('vw_dhcpv6ra.mode_stateless') }}</option><option value="stateful">{{ t('vw_dhcpv6ra.mode_stateful') }}</option><option value="assisted">{{ t('vw_dhcpv6ra.mode_assisted') }}</option></select></div>
-        <div class="field"><label>{{ t('vw_dhcpv6ra.interface') }}</label><input v-model="form.interface" class="input mono" /></div>
+        <div class="field"><label>{{ t('vw_dhcpv6ra.interface') }}</label><InterfaceSelect v-model="form.interface" /></div>
         <div class="field"><label>{{ t('vw_dhcpv6ra.prefix') }}</label><input v-model="form.prefix" class="input mono" /></div>
         <div class="field"><label>{{ t('vw_dhcpv6ra.router_lifetime') }}</label><input v-model.number="form.router_lifetime_secs" type="number" class="input" /></div>
         <div class="field"><label>{{ t('vw_dhcpv6ra.rdnss') }}</label><input v-model="form.rdnss" class="input mono" /></div>

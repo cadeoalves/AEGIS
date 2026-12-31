@@ -8,7 +8,9 @@ defineEmits<{ (e: 'update:modelValue', id: string): void }>()
     <button
       v-for="t in tabs"
       :key="t.id"
+      type="button"
       role="tab"
+      :aria-selected="modelValue === t.id"
       class="tab"
       :class="{ active: modelValue === t.id }"
       @click="$emit('update:modelValue', t.id)"

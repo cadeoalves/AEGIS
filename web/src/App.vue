@@ -69,6 +69,7 @@ const needsSetup = ref(false)
 const version = ref('')
 const updState = ref<any>(null)
 const activeId = ref('dashboard')
+const initialInterfaceTab = ref('overview')
 const collapsed = ref(false)
 const navFilter = ref('')
 const showPalette = ref(false)
@@ -129,7 +130,8 @@ function toggleFav(id: string) {
   localStorage.setItem('aegis_favs', JSON.stringify(favorites.value))
 }
 
-function navigate(id: string) {
+function navigate(id: string, interfaceTab = 'overview') {
+  initialInterfaceTab.value = id === 'interfaces' ? interfaceTab : 'overview'
   activeId.value = id
   window.location.hash = '#' + id
   recents.value = [id, ...recents.value.filter(x => x !== id)].slice(0, 6)
@@ -447,8 +449,8 @@ onUnmounted(() => {
         <SessionSecurityView v-else-if="activeId === 'session-security'" />
         <HelpFaqView v-else-if="activeId === 'help-faq'" @navigate="activeId = $event" />
         <LocalManagerView v-else-if="activeId === 'local-manager'" />
-        <NetworkView v-else-if="networkIds.has(activeId)" :module-id="activeId" />
-        <SystemView v-else :module-id="activeId" />
+        <NetworkView v-else-if="networkIds.has(activeId)" :key="activeId" :module-id="activeId" :initial-interface-tab="initialInterfaceTab" />
+        <SystemView v-else :key="activeId" :module-id="activeId" />
       </main>
     </div>
   </div>

@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { api, apiPoll, csrfToken, fmtDuration, fmtEpoch, notify } from '../api/client'
 import { currentLocale, t } from '../i18n'
 import PageHeader from '../components/PageHeader.vue'
+import InterfaceSelect from '../components/InterfaceSelect.vue'
 import StatusPill from '../components/StatusPill.vue'
 import MetricCard from '../components/MetricCard.vue'
 import TabBar from '../components/TabBar.vue'
@@ -301,7 +302,7 @@ async function uploadEncryptedRestore() {
 }
 
 const haJoin = reactive({ node_id: 'fw-02', address: '172.31.255.2:8095', invite_token: '', is_witness: false })
-const haVip = reactive({ id: 'lan-vip', interface: 'ens20', address: '10.200.10.254/24', vrid: 51, zone: 'lan' })
+const haVip = reactive({ id: '', interface: '', address: '', vrid: 51, zone: 'lan' })
 const haInviteToken = ref('')
 const haPkgs = ref<any[]>([])
 const haBusy = ref(false)
@@ -1305,7 +1306,7 @@ onUnmounted(stopUpdPoll)
         <div class="card">
           <div class="card-hdr"><h3 class="card-title">{{ t('vw_system.ha_vip_title') }}</h3></div>
           <div class="form-grid">
-            <div class="field"><label>{{ t('vw_system.ha_vip_iface') }}</label><input v-model="haVip.interface" class="input mono" /></div>
+            <div class="field"><label>{{ t('vw_system.ha_vip_iface') }}</label><InterfaceSelect v-model="haVip.interface" /></div>
             <div class="field"><label>{{ t('vw_system.ha_vip_addr') }}</label><input v-model="haVip.address" class="input mono" /></div>
             <div class="field"><label>VRID</label><input v-model.number="haVip.vrid" type="number" class="input mono" /></div>
           </div>
