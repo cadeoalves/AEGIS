@@ -6,7 +6,9 @@ VER="${1:?Usage: build-iso.sh VERSION BINARY_DIR PUBLIC_KEY OUTPUT_ISO}"
 BIN_DIR="${2:?Provide the verified release binary directory}"
 PUB_KEY="${3:-${PROJECT_DIR}/metadata/root.pub}"
 OUT_ISO="${4:-${PROJECT_DIR}/dist/AEGIS-${VER}-amd64.iso}"
-WORK="$(mktemp -d /tmp/aegis-iso-work.XXXXXX)"
+WORK_PARENT="${AEGIS_ISO_WORKDIR:-${TMPDIR:-$PROJECT_DIR/target}}"
+mkdir -p "$WORK_PARENT"
+WORK="$(mktemp -d "$WORK_PARENT/aegis-iso-work.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$(dirname -- "$OUT_ISO")"
 mkdir -p "$WORK/rootfs" "$WORK/iso/live" "$WORK/iso/boot/grub"
@@ -68,13 +70,20 @@ if [ -f "${PROJECT_DIR}/dist/aegis-connect_${VER}_amd64.deb" ]; then
 fi
 
 # Create aegis system user & directories inside rootfs
+grep -q '^aegis:' "$WORK/rootfs/etc/passwd" || chroot "$WORK/rootfs" useradd --system --home /var/lib/aegis --shell /usr/sbin/nologin aegis
 chroot "$WORK/rootfs" bash -c "
-  id -u aegis >/dev/null 2>&1 || useradd --system --home /var/lib/aegis --shell /usr/sbin/nologin aegis
   mkdir -p /var/lib/aegis/firewall /var/lib/aegis/backups /var/lib/aegis/active_defense /var/lib/aegis/adaptive_defense /var/lib/aegis/endpoint_guardian /var/lib/aegis/omnidefense /var/lib/aegis/updates /var/lib/aegis/tunnel_guardian /var/lib/aegis/dns_shield /var/lib/aegis/content_shield /var/lib/aegis/browser_shield /var/lib/aegis/vpn /var/lib/aegis/suricata /var/lib/aegis/lb /var/lib/aegis/captures /var/lib/aegis/network_rollback
   chown -R aegis:aegis /var/lib/aegis
-  systemctl disable aegis-fw-agent.service aegis-web.service aegis-pkg.service nginx.service unbound.service dnsmasq.service chrony.service 2>/dev/null || true
-  systemctl enable aegis-live-boot.service || true
 "
+# Operate on the target unit files without executing systemctl in the chroot.
+for service in aegis-fw-agent.service aegis-web.service aegis-pkg.service nginx.service unbound.service dnsmasq.service chrony.service; do
+  systemctl --root="$WORK/rootfs" disable "$service"
+  if systemctl --root="$WORK/rootfs" is-enabled --quiet "$service"; then
+    echo "Unexpected enabled live-image service: $service" >&2; exit 1
+  fi
+done
+systemctl --root="$WORK/rootfs" enable aegis-live-boot.service
+systemctl --root="$WORK/rootfs" is-enabled --quiet aegis-live-boot.service
 
 # Install AEGIS Professional Interactive Installer, Rescue & Firstboot Console
 mkdir -p "$WORK/rootfs/usr/local/sbin"
