@@ -7,6 +7,12 @@ use crate::json::{obj, Value};
 use crate::telemetry::svc_state;
 use std::path::Path;
 
+const LAYER_IDS: [&str; 10] = ["L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10"];
+
+fn fresh_sample(timestamp: u64, now: u64, max_age: u64) -> bool {
+    timestamp <= now && now - timestamp <= max_age
+}
+
 pub fn status_json(
     users_configured: bool,
     tls_cert_present: bool,
@@ -26,7 +32,7 @@ pub fn status_with_kernel(users_configured:bool,tls_cert_present:bool,pqc_hybrid
     let dns = svc_state("unbound") == "active" || svc_state("aegis-dns-proxy") == "active";
     let guard = std::fs::read_to_string("/var/lib/aegis/dns_shield/enforcement.json").ok()
         .and_then(|v|crate::json::parse(&v).ok())
-        .filter(|v|v.get_u64("timestamp").map(|ts|crate::auth::now_epoch().saturating_sub(ts)<=120).unwrap_or(false))
+        .filter(|v|v.get_u64("timestamp").map(|ts|fresh_sample(ts, crate::auth::now_epoch(), 120)).unwrap_or(false))
         .and_then(|v|v.get_bool("redirect_verified")).unwrap_or(false);
     let suricata = svc_state("suricata") == "active";
     let nginx = svc_state("nginx") == "active";
@@ -127,7 +133,14 @@ pub fn interface_inventory(
     // Down links may be intentionally disabled; only absence of a configured
     // enabled link is reported as an aggregate concern. No protection claim.
     let missing = reliable && configured.iter().any(|c| c.3 && !live.iter().any(|i| i.name == c.0));
-    let state = if !reliable { "unknown" } else if missing { "degraded" } else { "observed" };
+    // Explicitly enabled configured objects must be observed. Unknown link
+    // state is not treated as failure (e.g. loopback and virtual devices).
+    let down = reliable && configured.iter().any(|c| c.3 && live.iter().any(|i|
+        i.name == c.0 && matches!(i.operstate.to_ascii_lowercase().as_str(), "down" | "lowerlayerdown")));
+    let missing_vip = reliable && vips.iter().any(|(id, _, _, enabled)| *enabled &&
+        !rows.iter().any(|r| r.get_str("kind") == Some("vip") &&
+            r.get_str("name") == Some(id.as_str()) && r.get_bool("observed") == Some(true)));
+    let state = if !reliable { "unknown" } else if missing || down || missing_vip { "degraded" } else { "observed" };
     obj(vec![("timestamp", Value::Number(timestamp as f64)), ("state", Value::String(state.into())),
         ("rows", Value::Array(rows)), ("scope", Value::String("all_current_and_future".into()))])
 }
@@ -148,7 +161,7 @@ impl MonitorConfig {
         let mut layers = Vec::new();
         for entry in entries {
             let id = entry.as_str().ok_or("invalid layer identifier")?;
-            if !matches!(id, "L1" | "L2" | "L3" | "L4" | "L5" | "L6" | "L7" | "L8" | "L9" | "L10") || layers.iter().any(|x| x == id) {
+            if !LAYER_IDS.contains(&id) || layers.iter().any(|x| x == id) {
                 return Err("invalid or duplicate layer identifier".into());
             }
             layers.push(id.to_string());
@@ -206,26 +219,31 @@ pub fn monitor_evidence(status: &Value, selected: &[String]) -> Value {
     monitor_evidence_with_inventory(status, selected, &Value::Null)
 }
 pub fn monitor_evidence_with_inventory(status: &Value, selected: &[String], local_inventory: &Value) -> Value {
-    let rows = status.get("layers").and_then(Value::as_array).map(|rows| {
-        rows.iter().filter(|l| l.get_str("id").map(|id| selected.iter().any(|x| x == id)).unwrap_or(false))
-            .map(|l| {
-                let state_source = if matches!(l.get_str("id"), Some("L1" | "L2")) && !matches!(local_inventory, Value::Null) {
-                    // Ignore stale local samples. Only an enumerated state can pass.
-                    if local_inventory.get_u64("timestamp").map(|ts| crate::auth::now_epoch().saturating_sub(ts) <= 90).unwrap_or(false) {
-                        local_inventory.get_str("state")
-                    } else { Some("unknown") }
-                } else { l.get_str("state") };
-                let state = match state_source {
-                    Some("partial") => "partial", Some("observed") => "observed",
-                    Some("degraded") => "degraded", _ => "unknown",
-                };
-                obj(vec![
-                    ("id", l.get("id").cloned().unwrap_or(Value::Null)),
-                    ("state", Value::String(state.into())),
-                    ("coverage_score", l.get_u64("coverage_score").filter(|n| *n <= 100).map(|n| Value::Number(n as f64)).unwrap_or(Value::Null)),
-                ])
-            }).collect()
-    }).unwrap_or_default();
+    let now = crate::auth::now_epoch();
+    let input = status.get("layers").and_then(Value::as_array);
+    // Canonical enumeration is the outbound boundary: invalid IDs and
+    // ambiguous duplicate rows cannot introduce arbitrary data.
+    let rows = LAYER_IDS.iter().filter(|id| selected.iter().any(|x| x == **id)).map(|id| {
+        let mut matches = input.into_iter().flatten().filter(|l| l.get_str("id") == Some(*id));
+        let layer = matches.next().filter(|_| matches.next().is_none());
+        let state_source = if layer.is_none() {
+            Some("unknown")
+        } else if matches!(*id, "L1" | "L2") && !matches!(local_inventory, Value::Null) {
+            if local_inventory.get_u64("timestamp").map(|ts| fresh_sample(ts, now, 90)).unwrap_or(false) {
+                local_inventory.get_str("state")
+            } else { Some("unknown") }
+        } else { layer.and_then(|l| l.get_str("state")) };
+        let state = match state_source {
+            Some("partial") => "partial", Some("observed") => "observed",
+            Some("degraded") => "degraded", _ => "unknown",
+        };
+        let score = if state == "partial" {
+            layer.and_then(|l| l.get_u64("coverage_score")).filter(|n| *n <= 100)
+                .map(|n| Value::Number(n as f64)).unwrap_or(Value::Null)
+        } else { Value::Null };
+        obj(vec![("id", Value::String((*id).into())), ("state", Value::String(state.into())),
+            ("coverage_score", score)])
+    }).collect();
     Value::Array(rows)
 }
 
@@ -263,6 +281,12 @@ mod tests {
         assert_eq!(initial.get_str("state"), Some("degraded"));
         let next = interface_inventory(&[link("other"), link("private-link")], &configs, &vips, now);
         assert_eq!(next.get_str("state"), Some("observed"));
+        let mut down = link("private-link");
+        down.operstate = "down".into();
+        assert_eq!(interface_inventory(&[down], &configs, &vips, now).get_str("state"), Some("degraded"));
+        let mut no_vip = link("private-link");
+        no_vip.ipv4.clear();
+        assert_eq!(interface_inventory(&[no_vip], &configs, &vips, now).get_str("state"), Some("degraded"));
         let rows = next.get("rows").unwrap().as_array().unwrap();
         assert_eq!(rows.len(), 3);
         assert!(rows.iter().any(|r| r.get_str("name") == Some("private-vip") && r.get_bool("observed") == Some(true)));
@@ -274,6 +298,24 @@ mod tests {
         let stale = interface_inventory(&[link("other")], &configs, &vips, now.saturating_sub(120));
         let payload = monitor_evidence_with_inventory(&status, &["L1".into()], &stale);
         assert_eq!(payload.as_array().unwrap()[0].get_str("state"), Some("unknown"));
+    }
+    #[test]
+    fn outbound_contract_rejects_noncanonical_duplicate_and_future_evidence() {
+        let now = crate::auth::now_epoch();
+        assert!(!fresh_sample(now + 1, now, 90));
+        assert!(fresh_sample(now - 90, now, 90));
+        assert!(!fresh_sample(now - 91, now, 90));
+        let status = crate::json::parse(r#"{"layers":[{"id":"private-name","state":"partial","coverage_score":99},{"id":"L1","state":"partial","coverage_score":99},{"id":"L2","state":"partial","coverage_score":55},{"id":"L2","state":"partial","coverage_score":55},{"id":"L3","state":"degraded","coverage_score":99}]}"#).unwrap();
+        let future = obj(vec![("timestamp", Value::Number((now + 100) as f64)), ("state", Value::String("partial".into()))]);
+        let payload = monitor_evidence_with_inventory(&status, &["private-name".into(),"L1".into(),"L2".into(),"L3".into(),"L4".into()], &future);
+        let rows = payload.as_array().unwrap();
+        assert_eq!(rows.len(), 4);
+        assert!(!payload.to_json_string().contains("private-name"));
+        for row in rows { assert!(row.get_u64("coverage_score").is_none()); }
+        assert_eq!(rows[0].get_str("state"), Some("unknown"));
+        assert_eq!(rows[1].get_str("state"), Some("unknown"));
+        assert_eq!(rows[2].get_str("state"), Some("degraded"));
+        assert_eq!(rows[3].get_str("state"), Some("unknown"));
     }
     #[test]
     fn exposes_ten_layers_with_honest_disclaimer() {

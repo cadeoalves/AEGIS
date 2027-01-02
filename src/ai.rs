@@ -516,6 +516,11 @@ fn sanitize_error_text(raw: &str, secret: Option<&str>) -> String {
     s
 }
 
+/// Escape a quoted curl config value (not a command line or shell string).
+fn curl_config_value(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "\\r").replace('\t', "\\t")
+}
+
 /// Execute an HTTPS/HTTP call using `curl -K -` so credentials never appear in argv / `ps`.
 /// Captures upstream HTTP status and sanitizes any error payload; retries boundedly on 429/503.
 fn curl_request_with_secret(
@@ -543,22 +548,15 @@ fn curl_request_with_secret(
             cfg.push_str("header = \"Content-Type: application/json\"\n");
         }
 
-        let mut args = vec!["-K".to_string(), "-".to_string()];
-        let mut tmp_body_path = None;
+        // A JSON body belongs on the same private stdin stream as headers.
+        // No predictable temp file, shared filesystem race, or secret in argv.
         if let Some(b) = body_json {
-            let p = std::env::temp_dir().join(format!(
-                "aegis-ai-body-{}-{}-{attempt}.json",
-                std::process::id(),
-                crate::auth::now_epoch()
-            ));
-            std::fs::write(&p, b.as_bytes()).map_err(|e| e.to_string())?;
-            args.push("--data-binary".into());
-            args.push(format!("@{}", p.display()));
-            tmp_body_path = Some(p);
+            if !b.starts_with('{') && !b.starts_with('[') { return Err("invalid JSON request body".into()); }
+            cfg.push_str(&format!("data-binary = \"{}\"\n", curl_config_value(b)));
         }
 
         let mut child = Command::new("curl")
-            .args(&args)
+            .args(["-q", "-K", "-"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -568,9 +566,6 @@ fn curl_request_with_secret(
             let _ = stdin.write_all(cfg.as_bytes());
         }
         let out = child.wait_with_output().map_err(|e| e.to_string())?;
-        if let Some(p) = tmp_body_path {
-            let _ = std::fs::remove_file(p);
-        }
         if !out.status.success() {
             let err = sanitize_error_text(String::from_utf8_lossy(&out.stderr).trim(), secret_to_redact);
             last_err = format!("provider request failed: {err}");
@@ -794,6 +789,26 @@ pub fn local_advisory_reply(
     (reply, false)
 }
 
+fn gemini_request_body(cfg: &AiConfig, system: &str, user: &str) -> Value {
+    let parts = |text: &str| Value::Array(vec![obj(vec![("text", Value::String(text.into()))])]);
+    obj(vec![
+        ("systemInstruction", obj(vec![("parts", parts(system))])),
+        ("contents", Value::Array(vec![obj(vec![("role", Value::String("user".into())), ("parts", parts(user))])])),
+        ("generationConfig", obj(vec![("maxOutputTokens", Value::Number(cfg.max_tokens.clamp(64,4096) as f64)),
+            ("temperature", Value::Number(cfg.temperature.clamp(0.0,2.0)))])),
+    ])
+}
+
+fn gemini_visible_text(parsed: &Value) -> Result<String, String> {
+    let parts = parsed.get("candidates").and_then(Value::as_array).and_then(|a| a.first())
+        .and_then(|c| c.get("content")).and_then(|c| c.get("parts")).and_then(Value::as_array)
+        .ok_or("Gemini returned no visible candidate")?;
+    let text = parts.iter().filter(|part| part.get_bool("thought") != Some(true))
+        .filter_map(|part| part.get_str("text")).collect::<Vec<_>>().join("\n");
+    if text.trim().is_empty() { return Err("Gemini returned no visible text".into()); }
+    Ok(text)
+}
+
 /// Send chat prompt with fenced context to the configured provider, or fall back to local advisory.
 pub fn chat(
     cfg: &AiConfig,
@@ -916,17 +931,7 @@ pub fn chat(
         }
         AiProvider::Gemini => {
             let key = api_key.ok_or("API key not configured")?;
-            let body = obj(vec![(
-                "contents",
-                Value::Array(vec![obj(vec![(
-                    "parts",
-                    Value::Array(vec![obj(vec![(
-                        "text",
-                        Value::String(format!("{system_msg}\n\n{user_msg}")),
-                    )])]),
-                )])]),
-            )])
-            .to_json_string();
+            let body = gemini_request_body(cfg, system_msg, &user_msg).to_json_string();
             let model = normalize_gemini_model(&cfg.model);
             let url = format!("{base}/v1beta/models/{model}:generateContent");
             let raw = curl_request(
@@ -936,21 +941,14 @@ pub fn chat(
                 cfg.timeout_secs,
             )?;
             let parsed = json::parse(&raw).map_err(|e| e.to_string())?;
-            parsed
-                .get("candidates")
-                .and_then(|v| v.as_array())
-                .and_then(|a| a.first())
-                .and_then(|c| c.get("content"))
-                .and_then(|c| c.get("parts"))
-                .and_then(|v| v.as_array())
-                .and_then(|a| a.first())
-                .and_then(|p| p.get_str("text"))
-                .unwrap_or("(empty response)")
-                .to_string()
+            gemini_visible_text(&parsed)?
         }
         AiProvider::Disabled => unreachable!(),
     };
 
+    let reply_text = if let Some(key) = api_key.filter(|key| !key.is_empty()) {
+        reply_text.replace(key, "[REDACTED]")
+    } else { reply_text };
     Ok(obj(vec![
         ("reply", Value::String(reply_text)),
         ("source", Value::String(cfg.provider.as_str().into())),
@@ -1032,6 +1030,46 @@ mod tests {
         assert!(g.draft_key(&Value::Null,&obj(vec![("api_key",Value::String("bad\nkey".into()))])).is_err());
     }
 
+    #[test]
+    fn curl_transmits_exact_json_without_temp_file() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let expected = obj(vec![("text", Value::String("quote \" slash \\ newline\n tab\t unicode ç".into()))]).to_json_string();
+        let copy = expected.clone();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket.set_read_timeout(Some(std::time::Duration::from_secs(3))).unwrap();
+            let mut reader = BufReader::new(&mut socket);
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                assert!(reader.read_line(&mut line).unwrap() > 0);
+                if line == "\r\n" { break; }
+                if let Some((key,value)) = line.split_once(':') {
+                    if key.eq_ignore_ascii_case("content-length") { length = value.trim().parse::<usize>().unwrap(); }
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            assert_eq!(body, copy.as_bytes());
+            drop(reader);
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
+        });
+        let result = curl_request(&format!("http://{addr}/test"), &[], Some(&expected), 3).unwrap();
+        assert_eq!(result, "{}");
+        server.join().unwrap();
+    }
+    #[test]
+    fn gemini_request_sets_output_limit_and_does_not_display_thoughts() {
+        let cfg = AiConfig::default();
+        let body = gemini_request_body(&cfg, "system", "user");
+        assert_eq!(body.get("generationConfig").unwrap().get_u64("maxOutputTokens"), Some(cfg.max_tokens as u64));
+        assert!(body.get("systemInstruction").is_some());
+        let reply = json::parse(r#"{"candidates":[{"content":{"parts":[{"thought":true,"text":"not visible"},{"text":"visible"},{"text":"second"}]}}]}"#).unwrap();
+        assert_eq!(gemini_visible_text(&reply).unwrap(), "visible\nsecond");
+        assert!(gemini_visible_text(&json::parse(r#"{"candidates":[]}"#).unwrap()).is_err());
+    }
     #[test]
     fn gemini_adapter_normalizes_urls_discovers_models_and_sanitizes_errors() {
         assert_eq!(
