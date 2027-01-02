@@ -35,6 +35,7 @@ cp -f "$PROJECT_DIR"/packaging/systemd/*.timer "$WORK/rootfs/etc/systemd/system/
 mkdir -p "$WORK/rootfs/etc/apt/sources.list.d"
 cp -f "$PROJECT_DIR"/packaging/apt/debian-security.sources "$WORK/rootfs/etc/apt/sources.list.d/debian-security.sources"
 echo "$VER" > "$WORK/rootfs/etc/aegis/version"
+install -m 0644 "$PROJECT_DIR/packaging/config/protocols.toml" "$WORK/rootfs/etc/aegis/protocols.toml"
 mkdir -p "$WORK/rootfs/etc/sysctl.d"
 echo "net.ipv4.ping_group_range = 0 2147483647" > "$WORK/rootfs/etc/sysctl.d/99-aegis-ping.conf"
 cp -f "$PUB_KEY" "$WORK/rootfs/etc/aegis/trust/root.pub"
