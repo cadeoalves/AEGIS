@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Display the actual management URL on the console, without printing credentials."""
-import argparse, ipaddress, json, pathlib, socket, subprocess
+import argparse, ipaddress, json, os, pathlib, socket, subprocess, tempfile
 def read_json(path):
     try:return json.loads(pathlib.Path(path).read_text())
     except (OSError,ValueError):return {}
@@ -21,6 +21,18 @@ def banner(install, config, interfaces, version, host):
                 except ValueError:pass
     if not addresses:addresses=["  Web Admin: no LAN or management IPv4 configured; run aegis-console."]
     return "\n".join(["======================================================",f"  AEGIS Firewall {version} ({host})",*addresses,"  Local recovery: aegis-console","======================================================",""])
+def write_runtime_issue(output, directory=pathlib.Path("/run/issue.d")):
+    """Publish generated text atomically; keep /etc read-only."""
+    directory.mkdir(mode=0o755, parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=".aegis-", dir=directory)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            stream.write(output + "\n")
+            stream.flush()
+            os.fchmod(stream.fileno(), 0o644)
+        os.replace(name, directory / "90-aegis.issue")
+    finally:
+        pathlib.Path(name).unlink(missing_ok=True)
 def main():
     parser=argparse.ArgumentParser();parser.add_argument("--write-issue",action="store_true");args=parser.parse_args()
     try: interfaces=json.loads(subprocess.check_output(["ip","-j","address","show"],text=True))
@@ -30,5 +42,5 @@ def main():
     output=banner(read_json("/etc/aegis/installer-summary.json"),read_json("/var/lib/aegis/config.json"),interfaces,version,socket.gethostname())
     print(output)
     if args.write_issue:
-        path=pathlib.Path("/etc/issue");tmp=path.with_name("issue.aegis.new");tmp.write_text(output+"\n");tmp.chmod(0o644);tmp.replace(path)
+        write_runtime_issue(output)
 if __name__=="__main__":main()
