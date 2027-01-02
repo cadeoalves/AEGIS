@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "product": "aegis-firewall",
+  "version": "1.0.1-rc.8",
+  "channel": "rc",
+  "architecture": "amd64",
+  "protocol_version": "1.2",
+  "minimum_version": "0.6.0",
+  "published_at": 1798641086,
+  "expires_at": 1801233086,
+  "requires_reboot": false,
+  "key_id": "public-root-2026",
+  "revoked": false,
+  "release_notes": "# AEGIS v1.0.1-rc.8 — Experimental release candidate\n\n- Provider-specific AI endpoints and dynamic model discovery; credentials scoped to a provider and endpoint.\n- Customizable dashboard with movable, resizable and optional widgets; layout preferences are local to the browser.\n- HyperLayer L1–L10 displays verified, partial and unverified evidence, and links to the associated configuration modules.\n- DNS resolver cache preserved during AI policy reloads.\n- Build and laboratory test results are not production certification. Authenticated browser and native upgrade acceptance remain required before deployment.",
+  "security_advisories": [],
+  "components": [
+    "aegis",
+    "aegis-agent",
+    "aegis-cluster",
+    "aegis-clusterd",
+    "aegis-connect",
+    "aegis-console",
+    "aegis-dns-bench",
+    "aegis-dns-proxy",
+    "aegis-fw-agent",
+    "aegis-nft-lab",
+    "aegis-pkg",
+    "aegis-protocol",
+    "aegis-update-server",
+    "aegis-updater",
+    "aglc"
+  ],
+  "artifacts": [
+    {
+      "name": "aegis",
+      "type": "bin",
+      "component": "core",
+      "sha256": "94bd6ee047556a68b24fa7e2225ca73ef2a91810764f356e63b6504e0d60127d",
+      "size": 7938696
+    },
+    {
+      "name": "aegis-agent",
+      "type": "bin",
+      "component": "core",
+      "sha256": "fe7c97900f690fb3d2446c8af823fb3578c93788385e288520b5560f8d60d16e",
+      "size": 844688
+    },
+    {
+      "name": "aegis-cluster",
+      "type": "bin",
+      "component": "core",
+      "sha256": "0f08e23c2908cc69955a39bf31302522fe3dd3b63d913b9aa39563f7cb7f6362",
+      "size": 904240
+    },
+    {
+      "name": "aegis-clusterd",
+      "type": "bin",
+      "component": "core",
+      "sha256": "aa8006b9e68fbbb6c4e0e11fb405790d43bfb713097ec85468965b6e2a67c23e",
+      "size": 991864
+    },
+    {
+      "name": "aegis-connect",
+      "type": "bin",
+      "component": "core",
+      "sha256": "d3ef8d66b7ab297bd7e7eda9f946374fcd6b401052fb3cc424a0dcbb8817576b",
+      "size": 823520
+    },
+    {
+      "name": "aegis-console",
+      "type": "bin",
+      "component": "core",
+      "sha256": "b395a213d007a23ca35594aedf80dd3d61f1fcc39516593f8c69ec03af1fbd67",
+      "size": 979080
+    },
+    {
+      "name": "aegis-dns-bench",
+      "type": "bin",
+      "component": "core",
+      "sha256": "df2d7e427315030db593bf9c1c574a3e2295406c7cc4999cf244c618887c1985",
+      "size": 726368
+    },
+    {
+      "name": "aegis-dns-proxy",
+      "type": "bin",
+      "component": "core",
+      "sha256": "2ea62a724485f26e014973f13fd0bbdc3a23ade3567046e0d3775d0adbdbe714",
+      "size": 1051400
+    },
+    {
+      "name": "aegis-fw-agent",
+      "type": "bin",
+      "component": "core",
+      "sha256": "ddf1c4dda51fba5f6fc6ca69d71385d30b103cd0b32d77a9887839d81c3a932f",
+      "size": 2200200
+    },
+    {
+      "name": "aegis-nft-lab",
+      "type": "bin",
+      "component": "core",
+      "sha256": "bb4b47b41b3fb6cc5a3aed410f18e59e7a41630d09767a6072bea0f0114b0d6e",
+      "size": 871160
+    },
+    {
+      "name": "aegis-pkg",
+      "type": "bin",
+      "component": "core",
+      "sha256": "9d240ca5e6cc65552c52ea1049156f9782a1c48fdc13f5a51c0c6fdeb5e3fb3a",
+      "size": 1052720
+    },
+    {
+      "name": "aegis-protocol",
+      "type": "bin",
+      "component": "core",
+      "sha256": "d91acc9ac33fb5139304a5d1752e8a20e05544ea8e8caed94d1b3c99e8b8c082",
+      "size": 847208
+    },
+    {
+      "name": "aegis-update-server",
+      "type": "bin",
+      "component": "core",
+      "sha256": "783dd9adecc8a26e2ace210f02e14cf76c4b56a5303c0cbfe96105f00d79948c",
+      "size": 830064
+    },
+    {
+      "name": "aegis-updater",
+      "type": "bin",
+      "component": "core",
+      "sha256": "30211a90907aa0881bb983591cb921232d8788e8cd2e5fa91f770273f57a9ae9",
+      "size": 1141968
+    },
+    {
+      "name": "aglc",
+      "type": "bin",
+      "component": "core",
+      "sha256": "417115b625ffae58d8e4e6e424d228755cc85a7db94538d927070718ceedb135",
+      "size": 732936
+    }
+  ],
+  "rollback_procedure": "Use Update Center rollback; if recovery_required use verified recovery media."
+}
